@@ -1,6 +1,11 @@
 name: Build Android Hotfix .so
 
 on:
+  push:
+    branches:
+      - 'feat/remaster-m2'
+      - 'feat/remaster-m3'
+      - 'feat/remaster-m4'
   workflow_dispatch:
     inputs:
       ref:

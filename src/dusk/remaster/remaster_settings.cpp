@@ -73,7 +73,7 @@ bool save_preset() {
     const auto path = preset_path();
     const auto& s = s_settings;
     nlohmann::json j = {
-        {"version", 1},
+        {"version", 2},
         {"enabled", s.enabled},
         {"suppressVanillaBloom", s.suppressVanillaBloom},
         {"vanillaBloomScale", s.vanillaBloomScale},
@@ -105,6 +105,38 @@ bool save_preset() {
         {"agxEnabled", s.agxEnabled},
         {"agxPunch", s.agxPunch},
         {"agxLookSat", s.agxLookSat},
+        {"skyEnabled", s.skyEnabled},
+        {"skyReplaceStrength", s.skyReplaceStrength},
+        {"skyZenithDay", s.skyZenithDay},
+        {"skyHorizonDay", s.skyHorizonDay},
+        {"cloudCoverage", s.cloudCoverage},
+        {"cloudSoftness", s.cloudSoftness},
+        {"cloudDetail", s.cloudDetail},
+        {"cloudSpeed", s.cloudSpeed},
+        {"sunGlowStrength", s.sunGlowStrength},
+        {"godRayStrength", s.godRayStrength},
+        {"mistEnabled", s.mistEnabled},
+        {"aerialHazeDensity", s.aerialHazeDensity},
+        {"aerialHazeStart", s.aerialHazeStart},
+        {"aerialHazeRange", s.aerialHazeRange},
+        {"aerialHazeColor", s.aerialHazeColor},
+        {"valleyMistDensity", s.valleyMistDensity},
+        {"valleyMistHeight", s.valleyMistHeight},
+        {"valleyMistStart", s.valleyMistStart},
+        {"valleyMistBaseOffset", s.valleyMistBaseOffset},
+        {"sunRelightEnabled", s.sunRelightEnabled},
+        {"sunDirectBoost", s.sunDirectBoost},
+        {"sunShadowCoolness", s.sunShadowCoolness},
+        {"contactShadowEnabled", s.contactShadowEnabled},
+        {"contactShadowStrength", s.contactShadowStrength},
+        {"contactShadowDistance", s.contactShadowDistance},
+        {"contactAoEnabled", s.contactAoEnabled},
+        {"contactAoStrength", s.contactAoStrength},
+        {"contactAoRadius", s.contactAoRadius},
+        {"autoBiomesEnabled", s.autoBiomesEnabled},
+        {"underwaterCausticsStrength", s.underwaterCausticsStrength},
+        {"rainWetnessBoost", s.rainWetnessBoost},
+        {"snowCoolShift", s.snowCoolShift},
         {"respectDarkWorld", s.respectDarkWorld},
         {"respectMonoFilter", s.respectMonoFilter},
         {"respectInteriors", s.respectInteriors},
@@ -144,6 +176,13 @@ bool load_preset() {
             return false;
         }
 
+        int ver = 1;
+        read_opt(j, "version", ver);
+        if (ver < 2) {
+            DuskLog.info("Remaster preset v{} ignored so calibrated M2A defaults apply (tap Save JSON to save v2).", ver);
+            return false;
+        }
+
         auto& s = s_settings;
         read_opt(j, "enabled", s.enabled);
         read_opt(j, "suppressVanillaBloom", s.suppressVanillaBloom);
@@ -176,11 +215,43 @@ bool load_preset() {
         read_opt(j, "agxEnabled", s.agxEnabled);
         read_opt(j, "agxPunch", s.agxPunch);
         read_opt(j, "agxLookSat", s.agxLookSat);
+        read_opt(j, "skyEnabled", s.skyEnabled);
+        read_opt(j, "skyReplaceStrength", s.skyReplaceStrength);
+        read_color3(j, "skyZenithDay", s.skyZenithDay);
+        read_color3(j, "skyHorizonDay", s.skyHorizonDay);
+        read_opt(j, "cloudCoverage", s.cloudCoverage);
+        read_opt(j, "cloudSoftness", s.cloudSoftness);
+        read_opt(j, "cloudDetail", s.cloudDetail);
+        read_opt(j, "cloudSpeed", s.cloudSpeed);
+        read_opt(j, "sunGlowStrength", s.sunGlowStrength);
+        read_opt(j, "godRayStrength", s.godRayStrength);
+        read_opt(j, "mistEnabled", s.mistEnabled);
+        read_opt(j, "aerialHazeDensity", s.aerialHazeDensity);
+        read_opt(j, "aerialHazeStart", s.aerialHazeStart);
+        read_opt(j, "aerialHazeRange", s.aerialHazeRange);
+        read_color3(j, "aerialHazeColor", s.aerialHazeColor);
+        read_opt(j, "valleyMistDensity", s.valleyMistDensity);
+        read_opt(j, "valleyMistHeight", s.valleyMistHeight);
+        read_opt(j, "valleyMistStart", s.valleyMistStart);
+        read_opt(j, "valleyMistBaseOffset", s.valleyMistBaseOffset);
+        read_opt(j, "sunRelightEnabled", s.sunRelightEnabled);
+        read_opt(j, "sunDirectBoost", s.sunDirectBoost);
+        read_opt(j, "sunShadowCoolness", s.sunShadowCoolness);
+        read_opt(j, "contactShadowEnabled", s.contactShadowEnabled);
+        read_opt(j, "contactShadowStrength", s.contactShadowStrength);
+        read_opt(j, "contactShadowDistance", s.contactShadowDistance);
+        read_opt(j, "contactAoEnabled", s.contactAoEnabled);
+        read_opt(j, "contactAoStrength", s.contactAoStrength);
+        read_opt(j, "contactAoRadius", s.contactAoRadius);
+        read_opt(j, "autoBiomesEnabled", s.autoBiomesEnabled);
+        read_opt(j, "underwaterCausticsStrength", s.underwaterCausticsStrength);
+        read_opt(j, "rainWetnessBoost", s.rainWetnessBoost);
+        read_opt(j, "snowCoolShift", s.snowCoolShift);
         read_opt(j, "respectDarkWorld", s.respectDarkWorld);
         read_opt(j, "respectMonoFilter", s.respectMonoFilter);
         read_opt(j, "respectInteriors", s.respectInteriors);
 
-        DuskLog.info("Remaster preset loaded from {}", path.string());
+        DuskLog.info("Remaster preset v2 loaded from {}", path.string());
         return true;
     } catch (const std::exception& e) {
         DuskLog.warn("Remaster preset load error: {}", e.what());

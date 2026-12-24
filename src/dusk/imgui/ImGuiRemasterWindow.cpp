@@ -21,11 +21,22 @@ void set_status(const char* msg) {
     s_statusTimer = 3.0f;
 }
 
+const char* biome_name(int id) {
+    switch (id) {
+    case 0: return "Daylight";
+    case 1: return "Sunset/Dawn";
+    case 2: return "Night";
+    case 3: return "Rain";
+    case 4: return "Snow";
+    case 5: return "Underwater";
+    case 6: return "Interior";
+    default: return "Unknown";
+    }
+}
+
 }  // namespace
 
 void DrawRemasterTuningWindow() {
-    // Touch-friendly check: also render a tiny corner button on Android when panel is closed
-    // so the user can reopen Remaster Tuning at any time without a hardware keyboard.
     bool& open = remaster::show_tuning_window();
     if (!open) {
         if constexpr (IsMobile) {
@@ -55,36 +66,36 @@ void DrawRemasterTuningWindow() {
         }
     }
 
-    const ImVec2 remasterVp = ImGui::GetMainViewport()->WorkSize;
-    ImGui::SetNextWindowPos(ImVec2(remasterVp.x * 0.04f, remasterVp.y * 0.06f), ImGuiCond_Appearing);
-    ImGui::SetNextWindowSize(ImVec2(remasterVp.x * 0.65f, remasterVp.y * 0.82f), ImGuiCond_Appearing);
-    ImGui::SetNextWindowSizeConstraints(ImVec2(remasterVp.x * 0.45f, remasterVp.y * 0.50f), ImVec2(remasterVp.x * 0.96f, remasterVp.y * 0.94f));
-    ImGui::SetNextWindowBgAlpha(0.88f);
-    if (!ImGui::Begin("Remaster Tuning (M1)", &open)) {
+    const ImVec2 vp = ImGui::GetMainViewport()->WorkSize;
+    ImGui::SetNextWindowPos(ImVec2(vp.x * 0.04f, vp.y * 0.05f), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(ImVec2(vp.x * 0.66f, vp.y * 0.84f), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(vp.x * 0.45f, vp.y * 0.50f), ImVec2(vp.x * 0.96f, vp.y * 0.94f));
+    ImGui::SetNextWindowBgAlpha(0.90f);
+    if (!ImGui::Begin("Remaster Tuning (M2A)", &open)) {
         ImGui::End();
         return;
     }
 
-    if (ImGui::Button("Close Panel")) {
+    if (ImGui::Button("Close")) {
         open = false;
         ImGui::End();
         return;
     }
     ImGui::SameLine();
     if (ImGui::Button("Save JSON")) {
-        set_status(remaster::save_preset() ? "Saved remaster_preset.json" : "Save failed!");
+        set_status(remaster::save_preset() ? "Saved v2 remaster_preset.json" : "Save failed!");
     }
     ImGui::SameLine();
     if (ImGui::Button("Load JSON")) {
-        set_status(remaster::load_preset() ? "Loaded remaster_preset.json" : "Preset not found");
+        set_status(remaster::load_preset() ? "Loaded v2 remaster_preset.json" : "No v2 preset found");
     }
     ImGui::SameLine();
     if (ImGui::Button("Defaults")) {
         remaster::reset_defaults();
-        set_status("Reset to Stylized Realism defaults");
+        set_status("Reset to M2A Stylized Realism defaults");
     }
     ImGui::SameLine();
-    if (ImGui::Button("Reload Shaders")) {
+    if (ImGui::Button("Reload WGSL")) {
         remaster::request_shader_reload();
         set_status("Reloaded WGSL overrides (or built-in fallback)");
     }
@@ -96,109 +107,153 @@ void DrawRemasterTuningWindow() {
     }
 
     ImGui::Checkbox("Enable Stylized Realism (Master)", &s.enabled);
-    ImGui::Text("Time: %02d:%02d | Ext: %s | Dark: %s | Mono: %s | Nrm: %s | Lights: %d",
+    ImGui::Text("Biome: %s | %02d:%02d | SunY: %.2f | Ext:%s Nrm:%s | Lights:%d | Pass:%s",
+        biome_name(diag.biomeId),
         static_cast<int>(diag.daytimeHour) % 24,
         static_cast<int>((diag.daytimeHour - static_cast<int>(diag.daytimeHour)) * 60.0f) % 60,
+        diag.sunElevation,
         diag.isExterior ? "Y" : "N",
-        diag.isDarkWorld ? "Y" : "N",
-        diag.isMono ? "Y" : "N",
         diag.hasNormals ? "Y" : "N",
-        diag.activePointLights);
-    ImGui::Text("Effect W: %.2f | Col0 W: %.2f | Pass: %s",
-        diag.effectWeight, diag.col0ActiveWeight, diag.passExecuted ? "OK" : "Bypass");
+        diag.activePointLights,
+        diag.passExecuted ? "OK" : "Bypass");
 
     ImGui::Separator();
 
-    if (ImGui::CollapsingHeader("Bloom (Vanilla Kill + Filmic)", ImGuiTreeNodeFlags_DefaultOpen)) {
-        ImGui::Checkbox("Suppress Vanilla Muddy Bloom", &s.suppressVanillaBloom);
-        ImGui::SliderFloat("Vanilla Bloom Scale", &s.vanillaBloomScale, 0.0f, 1.0f, "%.2f");
-        ImGui::Checkbox("Enable Filmic Bloom", &s.filmicBloomEnabled);
-        ImGui::SliderFloat("Threshold", &s.bloomThreshold, 0.25f, 2.5f, "%.2f");
-        ImGui::SliderFloat("Soft Knee", &s.bloomKnee, 0.05f, 1.0f, "%.2f");
-        ImGui::SliderFloat("Intensity", &s.bloomIntensity, 0.0f, 1.5f, "%.2f");
-        ImGui::SliderFloat("Blur Radius", &s.bloomRadius, 0.5f, 6.0f, "%.2f");
-    }
-
-    if (ImGui::CollapsingHeader("Col0 De-Mud & Hemisphere Bounce", ImGuiTreeNodeFlags_DefaultOpen)) {
-        ImGui::SliderFloat("Col0 De-Mud Strength", &s.col0DemudStrength, 0.0f, 1.0f, "%.2f");
-        ImGui::SliderFloat("Col0 Shadow Lift", &s.col0Lift, 0.0f, 0.35f, "%.3f");
-        ImGui::SliderFloat("Col0 Olive Desat", &s.col0DesatOlive, 0.0f, 1.0f, "%.2f");
-        ImGui::SliderFloat("Col0 Warm Bias", &s.col0WarmBias, 0.0f, 1.0f, "%.2f");
-        ImGui::SliderFloat("Interior De-Mud Scale", &s.interiorDemudScale, 0.0f, 1.0f, "%.2f");
-        ImGui::ColorEdit3("Sky Bounce Tint", s.hemiSkyColor.data());
-        ImGui::SliderFloat("Sky Bounce Strength", &s.hemiSkyStrength, 0.0f, 0.6f, "%.2f");
-        ImGui::ColorEdit3("Ground Bounce Tint", s.hemiGroundColor.data());
-        ImGui::SliderFloat("Ground Bounce Strength", &s.hemiGroundStrength, 0.0f, 0.6f, "%.2f");
-    }
-
-    if (ImGui::CollapsingHeader("Local Dynamic Point Lights")) {
-        ImGui::Checkbox("Enable Point-Light Glow", &s.pointLightsEnabled);
-        ImGui::SliderFloat("Light Intensity", &s.pointLightIntensity, 0.0f, 4.0f, "%.2f");
-        ImGui::SliderFloat("Radius Scale", &s.pointLightRadiusScale, 0.5f, 3.0f, "%.2f");
-        ImGui::SliderFloat("Specular Strength", &s.pointLightSpecStrength, 0.0f, 1.5f, "%.2f");
-    }
-
-    if (ImGui::CollapsingHeader("Split-Tone Grading & Minimal AgX", ImGuiTreeNodeFlags_DefaultOpen)) {
-        ImGui::SliderFloat("Exposure", &s.exposure, 0.5f, 2.0f, "%.2f");
-        ImGui::ColorEdit3("Highlight Tint (#FFE6B8)", s.highlightTint.data());
-        ImGui::ColorEdit3("Shadow Tint (#263854)", s.shadowTint.data());
-        ImGui::SliderFloat("Split-Tone Strength", &s.splitToneStrength, 0.0f, 1.0f, "%.2f");
-        ImGui::SliderFloat("Shadow Lift (Rich Blacks)", &s.shadowLift, 0.0f, 0.15f, "%.3f");
-        ImGui::SliderFloat("Contrast", &s.contrast, 0.7f, 1.4f, "%.2f");
-        ImGui::SliderFloat("Saturation", &s.saturation, 0.5f, 1.6f, "%.2f");
-        ImGui::Checkbox("Minimal AgX Tone Map", &s.agxEnabled);
-        ImGui::SliderFloat("AgX Punch", &s.agxPunch, 0.7f, 1.5f, "%.2f");
-        ImGui::SliderFloat("AgX Look Saturation", &s.agxLookSat, 0.7f, 1.5f, "%.2f");
-    }
-
-    if (ImGui::CollapsingHeader("Special-State Guards")) {
-        ImGui::Checkbox("Bypass in Dark/Twilight State", &s.respectDarkWorld);
-        ImGui::Checkbox("Bypass in Wolf Senses Mono", &s.respectMonoFilter);
-        ImGui::Checkbox("Attenuate in Interiors/Dungeons", &s.respectInteriors);
-    }
-
-    if (ImGui::CollapsingHeader("Hotfix & Shader Reload", ImGuiTreeNodeFlags_DefaultOpen)) {
-        static bool s_hfInit = false;
-        static bool s_hfEnabled = true;
-        static char s_hfFolder[256] = "/storage/emulated/0/Download/DuskHotfix";
-        const auto hf = remaster::get_hotfix_status();
-        if (!s_hfInit && hf.supported) {
-            s_hfEnabled = hf.enabled;
-            if (!hf.folderPath.empty()) {
-                std::strncpy(s_hfFolder, hf.folderPath.c_str(), sizeof(s_hfFolder) - 1);
-                s_hfFolder[sizeof(s_hfFolder) - 1] = '\0';
-            }
-            s_hfInit = true;
+    if (ImGui::BeginTabBar("RemasterTabs")) {
+        if (ImGui::BeginTabItem("Sky & Clouds")) {
+            ImGui::Checkbox("Enable Procedural Sky & Painterly Clouds", &s.skyEnabled);
+            ImGui::SliderFloat("Sky Replace Strength", &s.skyReplaceStrength, 0.0f, 1.0f, "%.2f");
+            ImGui::ColorEdit3("Day Zenith Sky", s.skyZenithDay.data());
+            ImGui::ColorEdit3("Day Horizon Sky", s.skyHorizonDay.data());
+            ImGui::Separator();
+            ImGui::SliderFloat("Cloud Coverage", &s.cloudCoverage, 0.0f, 0.90f, "%.2f");
+            ImGui::SliderFloat("Cloud Softness", &s.cloudSoftness, 0.10f, 1.0f, "%.2f");
+            ImGui::SliderFloat("Cloud Detail", &s.cloudDetail, 0.0f, 1.0f, "%.2f");
+            ImGui::SliderFloat("Cloud Drift Speed", &s.cloudSpeed, 0.0f, 1.5f, "%.2f");
+            ImGui::Separator();
+            ImGui::SliderFloat("Sun Glow & Halo", &s.sunGlowStrength, 0.0f, 1.5f, "%.2f");
+            ImGui::SliderFloat("Sun Shafts (God-Rays)", &s.godRayStrength, 0.0f, 1.0f, "%.2f");
+            ImGui::EndTabItem();
         }
-        ImGui::PushTextWrapPos(0.0f);
-        ImGui::Text("Loaded: %s", hf.loadedSource.c_str());
-        if (!hf.lastError.empty()) {
-            ImGui::TextColored(ImVec4(1.0f, 0.72f, 0.35f, 1.0f), "Status: %s", hf.lastError.c_str());
+
+        if (ImGui::BeginTabItem("Mist & Shadows")) {
+            ImGui::Checkbox("Enable Valley Mist & Cliff Aerial Haze", &s.mistEnabled);
+            ImGui::ColorEdit3("Aerial Cliff Haze Color", s.aerialHazeColor.data());
+            ImGui::SliderFloat("Aerial Haze Density", &s.aerialHazeDensity, 0.0f, 1.0f, "%.2f");
+            ImGui::SliderFloat("Aerial Haze Start", &s.aerialHazeStart, 200.0f, 6000.0f, "%.0f");
+            ImGui::SliderFloat("Aerial Haze Range", &s.aerialHazeRange, 2000.0f, 30000.0f, "%.0f");
+            ImGui::Separator();
+            ImGui::SliderFloat("Valley Mist Density", &s.valleyMistDensity, 0.0f, 1.0f, "%.2f");
+            ImGui::SliderFloat("Valley Mist Height", &s.valleyMistHeight, 80.0f, 1800.0f, "%.0f");
+            ImGui::SliderFloat("Valley Mist Start Dist", &s.valleyMistStart, 100.0f, 4000.0f, "%.0f");
+            ImGui::SliderFloat("Valley Floor Offset Y", &s.valleyMistBaseOffset, -800.0f, 400.0f, "%.0f");
+            ImGui::Separator();
+            ImGui::Checkbox("Directional Sun/Shadow Sculpting", &s.sunRelightEnabled);
+            ImGui::SliderFloat("Warm Sun Boost", &s.sunDirectBoost, 0.0f, 0.8f, "%.2f");
+            ImGui::SliderFloat("Cool Shadow Fill", &s.sunShadowCoolness, 0.0f, 0.8f, "%.2f");
+            ImGui::Checkbox("Screen-Space Contact Shadows (SSCS)", &s.contactShadowEnabled);
+            ImGui::SliderFloat("Contact Shadow Strength", &s.contactShadowStrength, 0.0f, 1.0f, "%.2f");
+            ImGui::SliderFloat("Contact Shadow Distance", &s.contactShadowDistance, 25.0f, 320.0f, "%.0f");
+            ImGui::Checkbox("Fast Contact AO (M2A)", &s.contactAoEnabled);
+            ImGui::SliderFloat("Contact AO Strength", &s.contactAoStrength, 0.0f, 1.0f, "%.2f");
+            ImGui::SliderFloat("Contact AO Radius", &s.contactAoRadius, 8.0f, 64.0f, "%.0f");
+            ImGui::EndTabItem();
         }
-        if (hf.supported) {
-            if (ImGui::Checkbox("Enable DuskHotfix (.so auto-load)", &s_hfEnabled)) {
-                remaster::set_hotfix_enabled(s_hfEnabled);
-                set_status(s_hfEnabled ? "Hotfix enabled (restart app)" : "Hotfix disabled (restart app)");
+
+        if (ImGui::BeginTabItem("Grading & Bloom")) {
+            if (ImGui::CollapsingHeader("Split-Tone & Minimal AgX", ImGuiTreeNodeFlags_DefaultOpen)) {
+                ImGui::SliderFloat("Exposure", &s.exposure, 0.5f, 1.8f, "%.2f");
+                ImGui::ColorEdit3("Highlight Tint", s.highlightTint.data());
+                ImGui::ColorEdit3("Shadow Tint", s.shadowTint.data());
+                ImGui::SliderFloat("Split-Tone Strength", &s.splitToneStrength, 0.0f, 1.0f, "%.2f");
+                ImGui::SliderFloat("Shadow Lift", &s.shadowLift, 0.0f, 0.10f, "%.3f");
+                ImGui::SliderFloat("Contrast", &s.contrast, 0.7f, 1.4f, "%.2f");
+                ImGui::SliderFloat("Saturation", &s.saturation, 0.5f, 1.6f, "%.2f");
+                ImGui::Checkbox("Minimal AgX Tone Map", &s.agxEnabled);
+                ImGui::SliderFloat("AgX Punch", &s.agxPunch, 0.7f, 1.5f, "%.2f");
+                ImGui::SliderFloat("AgX Look Sat", &s.agxLookSat, 0.7f, 1.5f, "%.2f");
             }
-            ImGui::InputText("Hotfix Folder", s_hfFolder, sizeof(s_hfFolder));
-            if (ImGui::Button("Apply Folder")) {
-                remaster::set_hotfix_folder_path(s_hfFolder);
-                set_status("Updated hotfix folder (restart app)");
+            if (ImGui::CollapsingHeader("Col0 De-Mud & Bounce")) {
+                ImGui::SliderFloat("Col0 De-Mud Strength", &s.col0DemudStrength, 0.0f, 1.0f, "%.2f");
+                ImGui::SliderFloat("Col0 Shadow Lift", &s.col0Lift, 0.0f, 0.25f, "%.3f");
+                ImGui::SliderFloat("Col0 Olive Desat", &s.col0DesatOlive, 0.0f, 1.0f, "%.2f");
+                ImGui::SliderFloat("Col0 Warm Bias", &s.col0WarmBias, 0.0f, 1.0f, "%.2f");
+                ImGui::SliderFloat("Interior De-Mud Scale", &s.interiorDemudScale, 0.0f, 1.0f, "%.2f");
+                ImGui::ColorEdit3("Sky Bounce Tint", s.hemiSkyColor.data());
+                ImGui::SliderFloat("Sky Bounce Strength", &s.hemiSkyStrength, 0.0f, 0.4f, "%.2f");
+                ImGui::ColorEdit3("Ground Bounce Tint", s.hemiGroundColor.data());
+                ImGui::SliderFloat("Ground Bounce Strength", &s.hemiGroundStrength, 0.0f, 0.4f, "%.2f");
             }
-            ImGui::SameLine();
-            if (ImGui::Button("Revert to Bundled APK")) {
-                remaster::revert_hotfix_to_bundled();
-                s_hfEnabled = false;
-                set_status("Reverted to Bundled APK (restart app)");
+            if (ImGui::CollapsingHeader("Bloom & Local Point Lights")) {
+                ImGui::Checkbox("Suppress Vanilla Muddy Bloom", &s.suppressVanillaBloom);
+                ImGui::SliderFloat("Vanilla Bloom Scale", &s.vanillaBloomScale, 0.0f, 1.0f, "%.2f");
+                ImGui::Checkbox("Enable Filmic Bloom", &s.filmicBloomEnabled);
+                ImGui::SliderFloat("Bloom Threshold", &s.bloomThreshold, 0.25f, 2.5f, "%.2f");
+                ImGui::SliderFloat("Bloom Intensity", &s.bloomIntensity, 0.0f, 1.5f, "%.2f");
+                ImGui::SliderFloat("Bloom Radius", &s.bloomRadius, 0.5f, 6.0f, "%.2f");
+                ImGui::Separator();
+                ImGui::Checkbox("Local Point-Light Glow", &s.pointLightsEnabled);
+                ImGui::SliderFloat("Point-Light Intensity", &s.pointLightIntensity, 0.0f, 4.0f, "%.2f");
+                ImGui::SliderFloat("Point-Light Radius Scale", &s.pointLightRadiusScale, 0.5f, 3.0f, "%.2f");
             }
+            ImGui::EndTabItem();
         }
-        ImGui::Separator();
-        ImGui::Text("WGSL Shaders — Bloom: %s | Composite: %s | Reloads: %d",
-            diag.bloomShaderFromFile ? "File" : "Built-in",
-            diag.compositeShaderFromFile ? "File" : "Built-in",
-            diag.shaderReloadCount);
-        ImGui::TextDisabled("Override dir: /storage/emulated/0/Download/Dusk/remaster_shaders/");
-        ImGui::PopTextWrapPos();
+
+        if (ImGui::BeginTabItem("Biomes & Hotfix")) {
+            ImGui::Checkbox("5-Biome Auto Adaptation", &s.autoBiomesEnabled);
+            ImGui::SliderFloat("Underwater Caustics", &s.underwaterCausticsStrength, 0.0f, 1.2f, "%.2f");
+            ImGui::SliderFloat("Rain Wetness Sheen", &s.rainWetnessBoost, 0.0f, 1.0f, "%.2f");
+            ImGui::SliderFloat("Snow Ice-Blue Shift", &s.snowCoolShift, 0.0f, 1.0f, "%.2f");
+            ImGui::Separator();
+            ImGui::Checkbox("Bypass in Dark/Twilight State", &s.respectDarkWorld);
+            ImGui::Checkbox("Bypass in Wolf Senses Mono", &s.respectMonoFilter);
+            ImGui::Checkbox("Attenuate in Interiors/Dungeons", &s.respectInteriors);
+            ImGui::Separator();
+
+            static bool s_hfInit = false;
+            static bool s_hfEnabled = true;
+            static char s_hfFolder[256] = "/storage/emulated/0/Download/DuskHotfix";
+            const auto hf = remaster::get_hotfix_status();
+            if (!s_hfInit && hf.supported) {
+                s_hfEnabled = hf.enabled;
+                if (!hf.folderPath.empty()) {
+                    std::strncpy(s_hfFolder, hf.folderPath.c_str(), sizeof(s_hfFolder) - 1);
+                    s_hfFolder[sizeof(s_hfFolder) - 1] = '\0';
+                }
+                s_hfInit = true;
+            }
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::Text("Loaded: %s", hf.loadedSource.c_str());
+            if (!hf.lastError.empty()) {
+                ImGui::TextColored(ImVec4(1.0f, 0.72f, 0.35f, 1.0f), "Status: %s", hf.lastError.c_str());
+            }
+            if (hf.supported) {
+                if (ImGui::Checkbox("Enable DuskHotfix (.so auto-load)", &s_hfEnabled)) {
+                    remaster::set_hotfix_enabled(s_hfEnabled);
+                    set_status(s_hfEnabled ? "Hotfix enabled (restart app)" : "Hotfix disabled (restart app)");
+                }
+                ImGui::InputText("Hotfix Folder", s_hfFolder, sizeof(s_hfFolder));
+                if (ImGui::Button("Apply Folder")) {
+                    remaster::set_hotfix_folder_path(s_hfFolder);
+                    set_status("Updated hotfix folder (restart app)");
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("Revert to Bundled APK")) {
+                    remaster::revert_hotfix_to_bundled();
+                    s_hfEnabled = false;
+                    set_status("Reverted to Bundled APK (restart app)");
+                }
+            }
+            ImGui::Separator();
+            ImGui::Text("WGSL — Bloom: %s | Composite: %s | Reloads: %d",
+                diag.bloomShaderFromFile ? "File" : "Built-in",
+                diag.compositeShaderFromFile ? "File" : "Built-in",
+                diag.shaderReloadCount);
+            ImGui::TextDisabled("Override dir: /storage/emulated/0/Download/Dusk/remaster_shaders/");
+            ImGui::PopTextWrapPos();
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
     }
 
     ImGui::End();
