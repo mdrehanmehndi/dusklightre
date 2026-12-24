@@ -140,6 +140,18 @@ bool save_preset() {
         {"respectDarkWorld", s.respectDarkWorld},
         {"respectMonoFilter", s.respectMonoFilter},
         {"respectInteriors", s.respectInteriors},
+        {"floraEnabled", s.floraEnabled},
+        {"floraDensity", s.floraDensity},
+        {"floraRange", s.floraRange},
+        {"floraHeightScale", s.floraHeightScale},
+        {"floraWindStrength", s.floraWindStrength},
+        {"floraFlowerDensity", s.floraFlowerDensity},
+        {"floraCloverEdge", s.floraCloverEdge},
+        {"floraFernBank", s.floraFernBank},
+        {"floraSurfaceMask", s.floraSurfaceMask},
+        {"floraRootColor", s.floraRootColor},
+        {"floraTipColor", s.floraTipColor},
+        {"compactUi", s.compactUi},
     };
 
     try {
@@ -250,6 +262,18 @@ bool load_preset() {
         read_opt(j, "respectDarkWorld", s.respectDarkWorld);
         read_opt(j, "respectMonoFilter", s.respectMonoFilter);
         read_opt(j, "respectInteriors", s.respectInteriors);
+        read_opt(j, "floraEnabled", s.floraEnabled);
+        read_opt(j, "floraDensity", s.floraDensity);
+        read_opt(j, "floraRange", s.floraRange);
+        read_opt(j, "floraHeightScale", s.floraHeightScale);
+        read_opt(j, "floraWindStrength", s.floraWindStrength);
+        read_opt(j, "floraFlowerDensity", s.floraFlowerDensity);
+        read_opt(j, "floraCloverEdge", s.floraCloverEdge);
+        read_opt(j, "floraFernBank", s.floraFernBank);
+        read_opt(j, "floraSurfaceMask", s.floraSurfaceMask);
+        read_color3(j, "floraRootColor", s.floraRootColor);
+        read_color3(j, "floraTipColor", s.floraTipColor);
+        read_opt(j, "compactUi", s.compactUi);
 
         DuskLog.info("Remaster preset v2 loaded from {}", path.string());
         return true;

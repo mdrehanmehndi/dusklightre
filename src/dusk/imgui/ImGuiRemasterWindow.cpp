@@ -2,6 +2,7 @@
 
 #include "dusk/imgui/ImGuiEngine.hpp"
 #include "dusk/remaster/remaster_pass.hpp"
+#include "dusk/remaster/remaster_flora.hpp"
 #include "dusk/remaster/remaster_settings.hpp"
 
 #include <imgui.h>
@@ -68,10 +69,11 @@ void DrawRemasterTuningWindow() {
 
     const ImVec2 vp = ImGui::GetMainViewport()->WorkSize;
     ImGui::SetNextWindowPos(ImVec2(vp.x * 0.04f, vp.y * 0.05f), ImGuiCond_Appearing);
-    ImGui::SetNextWindowSize(ImVec2(vp.x * 0.66f, vp.y * 0.84f), ImGuiCond_Appearing);
-    ImGui::SetNextWindowSizeConstraints(ImVec2(vp.x * 0.45f, vp.y * 0.50f), ImVec2(vp.x * 0.96f, vp.y * 0.94f));
-    ImGui::SetNextWindowBgAlpha(0.90f);
-    if (!ImGui::Begin("Remaster Tuning (M2B)", &open)) {
+    const float targetW = s.compactUi ? (vp.x * 0.36f) : (vp.x * 0.62f);
+    ImGui::SetNextWindowSize(ImVec2(targetW, vp.y * 0.84f), s.compactUi ? ImGuiCond_Always : ImGuiCond_Appearing);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(vp.x * 0.32f, vp.y * 0.45f), ImVec2(vp.x * 0.96f, vp.y * 0.94f));
+    ImGui::SetNextWindowBgAlpha(s.compactUi ? 0.78f : 0.88f);
+    if (!ImGui::Begin("Remaster Tuning (M3 Flora)", &open)) {
         ImGui::End();
         return;
     }
@@ -107,6 +109,8 @@ void DrawRemasterTuningWindow() {
     }
 
     ImGui::Checkbox("Enable Stylized Realism (Master)", &s.enabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Compact UI", &s.compactUi);
     ImGui::Text("Biome: %s | %02d:%02d | SunY: %.2f | Ext:%s Nrm:%s | Lights:%d | Pass:%s",
         biome_name(diag.biomeId),
         static_cast<int>(diag.daytimeHour) % 24,
@@ -120,6 +124,50 @@ void DrawRemasterTuningWindow() {
     ImGui::Separator();
 
     if (ImGui::BeginTabBar("RemasterTabs")) {
+        if (ImGui::BeginTabItem("Grass & Flora")) {
+            ImGui::Checkbox("Enable 4-Zone 3D Ecosystem Flora", &s.floraEnabled);
+            ImGui::Text("Visible: %d | Chunks: %d | Custom OBJ: %d/5",
+                diag.floraVisibleCount, diag.floraCachedChunks, diag.floraCustomObjCount);
+            ImGui::Text("Under Link -> Att0:%d | Gnd:%d | Sound:%d",
+                diag.floraUnderLinkAtt0, diag.floraUnderLinkGnd, diag.floraUnderLinkSound);
+            ImGui::Separator();
+            ImGui::SliderFloat("Density", &s.floraDensity, 0.25f, 2.0f, "%.2f");
+            ImGui::SliderFloat("Draw Range", &s.floraRange, 800.0f, 4500.0f, "%.0f");
+            ImGui::SliderFloat("Height Scale", &s.floraHeightScale, 0.40f, 2.0f, "%.2f");
+            ImGui::SliderFloat("Wind Strength", &s.floraWindStrength, 0.0f, 2.5f, "%.2f");
+            ImGui::Separator();
+            ImGui::SliderFloat("Wildflower Clusters", &s.floraFlowerDensity, 0.0f, 1.5f, "%.2f");
+            ImGui::SliderFloat("Road-Edge Clover", &s.floraCloverEdge, 0.0f, 1.5f, "%.2f");
+            ImGui::SliderFloat("Bank/Rock Ferns", &s.floraFernBank, 0.0f, 1.5f, "%.2f");
+            ImGui::ColorEdit3("Lush Root Color", s.floraRootColor.data());
+            ImGui::ColorEdit3("Sunlit Tip Color", s.floraTipColor.data());
+            ImGui::Separator();
+            ImGui::Text("Spawn Surfaces (PolyAtt0):");
+            auto att_box = [&](const char* lbl, uint32_t bit) {
+                bool on = (s.floraSurfaceMask & (1u << bit)) != 0u;
+                if (ImGui::Checkbox(lbl, &on)) {
+                    if (on) s.floraSurfaceMask |= (1u << bit);
+                    else s.floraSurfaceMask &= ~(1u << bit);
+                    remaster::invalidate_flora_chunks();
+                }
+            };
+            att_box("Grass(3)", 3u); ImGui::SameLine();
+            att_box("Moss(13)", 13u); ImGui::SameLine();
+            att_box("Dirt/Soil(0)", 0u);
+            att_box("Stone(1)", 1u); ImGui::SameLine();
+            att_box("Sand(2)", 2u); ImGui::SameLine();
+            att_box("Snow(5)", 5u);
+            if (ImGui::Button("Reload Flora OBJ")) {
+                remaster::request_flora_mesh_reload();
+                set_status("Reloaded /Download/Dusk/remaster_models/*.obj");
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Rebuild Chunks")) {
+                remaster::invalidate_flora_chunks();
+                set_status("Rebuilding nearby flora chunks...");
+            }
+            ImGui::EndTabItem();
+        }
         if (ImGui::BeginTabItem("Sky & Clouds")) {
             ImGui::Checkbox("Enable Procedural Sky & Painterly Clouds", &s.skyEnabled);
             ImGui::SliderFloat("Sky Replace Strength", &s.skyReplaceStrength, 0.0f, 1.0f, "%.2f");

@@ -1455,6 +1455,8 @@ set(DUSK_FILES
         src/dusk/remaster/remaster_pass.hpp
         src/dusk/remaster/remaster_settings.cpp
         src/dusk/remaster/remaster_settings.hpp
+        src/dusk/remaster/remaster_flora.cpp
+        src/dusk/remaster/remaster_flora.hpp
         src/dusk/imgui/ImGuiCameraOverlay.cpp
         src/dusk/imgui/ImGuiConfig.hpp
         src/dusk/imgui/ImGuiConsole.cpp

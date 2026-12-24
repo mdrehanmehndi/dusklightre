@@ -51,6 +51,7 @@
 #include "dusk/gfx.hpp"
 #include "dusk/imgui/ImGuiConsole.hpp"
 #include "dusk/remaster/remaster_pass.hpp"
+#include "dusk/remaster/remaster_flora.hpp"
 #include "dusk/interp/frame_interpolation.h"
 #include "dusk/logging.h"
 #include "dusk/settings.h"
@@ -2394,6 +2395,7 @@ int mDoGph_Painter() {
             GX_DEBUG_GROUP(dComIfGd_drawOpaListPacket);
 
 #if TARGET_PC
+            dusk::remaster::run_flora_pass();
             dusk::mods::gfx_run_stage(GFX_STAGE_SCENE_AFTER_OPAQUE, &camera_p->view, view_port);
 #endif
 

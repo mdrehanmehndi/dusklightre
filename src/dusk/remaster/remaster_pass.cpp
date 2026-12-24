@@ -1,4 +1,5 @@
 #include "dusk/remaster/remaster_pass.hpp"
+#include "dusk/remaster/remaster_flora.hpp"
 
 #include "dusk/logging.h"
 #include "dusk/main.h"
@@ -1850,7 +1851,81 @@ void request_shader_reload() {
     reload_wgsl_overrides_game_thread(true);
 }
 
+
+bool get_flora_frame_context(FloraFrameContext& out) {
+    if (!g_cache.hasCamera) {
+        return false;
+    }
+    const bool reversedZ = aurora::gfx::uses_reversed_z();
+    float projColMajor[16];
+    for (int r = 0; r < 4; ++r) {
+        const float sign = (reversedZ && r == 2) ? -1.0f : 1.0f;
+        for (int c = 0; c < 4; ++c) {
+            projColMajor[c * 4 + r] = g_cache.projMtx[r][c] * sign;
+        }
+    }
+
+    float viewColMajor[16] = {
+        1, 0, 0, 0,
+        0, 1, 0, 0,
+        0, 0, 1, 0,
+        0, 0, 0, 1,
+    };
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            viewColMajor[c * 4 + r] = g_cache.viewMtx[r][c];
+        }
+    }
+
+    float invView[16] = {};
+    if (!invert_mat4(viewColMajor, invView)) {
+        return false;
+    }
+
+    // Column-major viewProj = projColMajor * viewColMajor
+    for (int c = 0; c < 4; ++c) {
+        for (int r = 0; r < 4; ++r) {
+            float sum = 0.0f;
+            for (int k = 0; k < 4; ++k) {
+                sum += projColMajor[k * 4 + r] * viewColMajor[c * 4 + k];
+            }
+            out.viewProjCol[c * 4 + r] = sum;
+        }
+    }
+
+    out.camPosW[0] = invView[12];
+    out.camPosW[1] = invView[13];
+    out.camPosW[2] = invView[14];
+    out.elapsedSec = std::chrono::duration<float>(
+        std::chrono::steady_clock::now() - g_cache.startTime).count();
+
+    const float hour = std::fmod(std::max(0.0f, g_env_light.daytime / 15.0f), 24.0f);
+    float sdx = g_env_light.sun_pos.x - out.camPosW[0];
+    float sdy = g_env_light.sun_pos.y - out.camPosW[1];
+    float sdz = g_env_light.sun_pos.z - out.camPosW[2];
+    float slen = std::sqrt(sdx * sdx + sdy * sdy + sdz * sdz);
+    if (!std::isfinite(slen) || slen < 10.0f) {
+        const float ang = (hour - 6.0f) * (3.14159265f / 12.0f);
+        sdx = std::cos(ang) * 0.85f;
+        sdy = std::sin(ang) * 0.72f;
+        sdz = -0.45f;
+        slen = std::sqrt(sdx * sdx + sdy * sdy + sdz * sdz);
+    }
+    out.sunDirW[0] = sdx / slen;
+    out.sunDirW[1] = sdy / slen;
+    out.sunDirW[2] = sdz / slen;
+    out.sunElev = out.sunDirW[1];
+    out.exteriorFactor = g_cache.exteriorFactor;
+    out.rainFactor = g_cache.rainFactor;
+    out.snowFactor = g_cache.snowFactor;
+    out.underwaterFactor = g_cache.underwaterFactor;
+    out.effectWeight = g_cache.effectWeight;
+    out.usesReversedZ = reversedZ;
+    return true;
+}
+
 void shutdown() {
+    shutdown_flora();
     if (g_bloomTaskId != aurora::gfx::InvalidEncoderTask) {
         aurora::gfx::unregister_encoder_task_type(g_bloomTaskId);
         g_bloomTaskId = aurora::gfx::InvalidEncoderTask;

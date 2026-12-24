@@ -97,6 +97,20 @@ struct RemasterSettings {
     bool respectDarkWorld = true;
     bool respectMonoFilter = true;
     bool respectInteriors = true;
+
+    // Milestone 3: Native 4-Zone 3D Ecosystem Flora (Grass, Clover, Ferns, Wildflowers)
+    bool floraEnabled = true;
+    float floraDensity = 1.0f;
+    float floraRange = 2600.0f;
+    float floraHeightScale = 1.0f;
+    float floraWindStrength = 1.0f;
+    float floraFlowerDensity = 0.72f;
+    float floraCloverEdge = 1.0f;
+    float floraFernBank = 1.0f;
+    uint32_t floraSurfaceMask = (1u << 3) | (1u << 13);
+    std::array<float, 3> floraRootColor{0.08f, 0.25f, 0.07f};
+    std::array<float, 3> floraTipColor{0.46f, 0.68f, 0.17f};
+    bool compactUi = false;
 };
 
 struct RemasterDiagnostics {
@@ -117,6 +131,12 @@ struct RemasterDiagnostics {
     bool bloomShaderFromFile = false;
     bool compositeShaderFromFile = false;
     int shaderReloadCount = 0;
+    int floraVisibleCount = 0;
+    int floraCachedChunks = 0;
+    int floraUnderLinkAtt0 = -1;
+    int floraUnderLinkGnd = -1;
+    int floraUnderLinkSound = -1;
+    int floraCustomObjCount = 0;
 };
 
 struct HotfixStatus {
