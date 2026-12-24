@@ -996,7 +996,7 @@ void begin_scene(const view_class* gameView, const view_port_class*) {
 
     const bool isExterior = evaluate_exterior_flag();
     const bool isDarkWorld = (dKy_darkworld_check() != 0);
-    const auto* bloom = mDoGph_gInf_c::getBloom();
+    auto* bloom = mDoGph_gInf_c::getBloom();
     const bool isMono = (bloom != nullptr && bloom->getMonoColor() != nullptr &&
                          bloom->getMonoColor()->a != 0);
 
