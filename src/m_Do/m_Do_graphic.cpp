@@ -50,6 +50,7 @@
 #include "dusk/game_clock.h"
 #include "dusk/gfx.hpp"
 #include "dusk/imgui/ImGuiConsole.hpp"
+#include "dusk/remaster/remaster_pass.hpp"
 #include "dusk/interp/frame_interpolation.h"
 #include "dusk/logging.h"
 #include "dusk/settings.h"
@@ -1442,7 +1443,7 @@ void mDoGph_gInf_c::bloom_c::remove() {
 #if TARGET_PC
 void mDoGph_gInf_c::bloom_c::draw2() {
     ZoneScoped;
-    bool enabled = mEnable;
+    bool enabled = mEnable && !dusk::remaster::should_suppress_vanilla_bloom();
     if (mMonoColor.a == 0 && !enabled)
         return;
 
@@ -1663,7 +1664,7 @@ void mDoGph_gInf_c::bloom_c::draw2() {
         GXSetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_IDENTITY);
         GXSetBlendMode(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_ONE, GX_LO_OR);
         for (int i = divNum; i > divStart; i--) {
-            float alpha = 255.0f * powf(0.25f * dusk::getSettings().game.bloomMultiplier.getValue(), 1.0f / (i - divStart + 1));
+            float alpha = 255.0f * powf(0.25f * dusk::getSettings().game.bloomMultiplier.getValue() * dusk::remaster::vanilla_bloom_scale(), 1.0f / (i - divStart + 1));
             GXSetTevColorS10(GX_TEVREG0, {0, 0, 0, s16(alpha)});
 
             divCopySrc(i);
@@ -1706,7 +1707,7 @@ void mDoGph_gInf_c::bloom_c::draw() {
         return;
     }
 
-    bool enabled = mEnable && m_buffer != NULL;
+    bool enabled = mEnable && m_buffer != NULL && !dusk::remaster::should_suppress_vanilla_bloom();
     if (mMonoColor.a != 0 || enabled) {
         f32 width = FB_WIDTH;
         f32 height = FB_HEIGHT;
@@ -1790,7 +1791,7 @@ void mDoGph_gInf_c::bloom_c::draw() {
                             GX_TEVPREV);
             GXSetBlendMode(GX_BM_NONE, GX_BL_ZERO, GX_BL_ZERO, GX_LO_OR);
 #if TARGET_PC
-            s16 bloomAlpha = s16(0x40 * dusk::getSettings().game.bloomMultiplier.getValue());
+            s16 bloomAlpha = s16(0x40 * dusk::getSettings().game.bloomMultiplier.getValue() * dusk::remaster::vanilla_bloom_scale());
 #else
             s16 bloomAlpha = 0x40;
 #endif
@@ -2331,6 +2332,7 @@ int mDoGph_Painter() {
             GXSetClipMode(GX_CLIP_ENABLE);
 
 #if TARGET_PC
+            dusk::remaster::begin_scene(&camera_p->view, view_port);
             dusk::mods::gfx_run_stage(GFX_STAGE_SCENE_BEGIN, &camera_p->view, view_port);
 #endif
 
@@ -2756,6 +2758,7 @@ int mDoGph_Painter() {
     #endif
 
 #if TARGET_PC
+    dusk::remaster::run_pre_hud_pass();
     dusk::mods::gfx_run_stage(GFX_STAGE_FRAME_BEFORE_HUD);
 #endif
 

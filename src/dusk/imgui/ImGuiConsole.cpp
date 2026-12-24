@@ -1,5 +1,6 @@
 #define IMGUI_DEFINE_MATH_OPERATORS
 #include "ImGuiConsole.hpp"
+#include "ImGuiRemasterWindow.hpp"
 
 #include "ImGuiEngine.hpp"
 
@@ -373,6 +374,7 @@ namespace dusk {
         }
 
         m_menuTools.ShowInputViewer();
+        DrawRemasterTuningWindow();
 
         if (dusk::IsGameLaunched && !dusk::speedrun::isActive()) {
             m_menuTools.ShowDebugOverlay();

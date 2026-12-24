@@ -9,6 +9,7 @@
 #include "dusk/hotkeys.h"
 #include "dusk/main.h"
 #include "dusk/os.h"
+#include "dusk/remaster/remaster_settings.hpp"
 #include "dusk/settings.h"
 #include "dusk/speedrun.h"
 
@@ -121,6 +122,7 @@ namespace dusk {
             ImGui::MenuItem("Debug Camera", hotkeys::SHOW_DEBUG_CAMERA, &m_showCameraOverlay);
             ImGui::MenuItem("Audio Debug", hotkeys::SHOW_AUDIO_DEBUG, &m_showAudioDebug);
             ImGui::MenuItem("Bloom", nullptr, &m_showBloomWindow);
+            ImGui::MenuItem("Remaster Tuning (M1)", nullptr, &remaster::show_tuning_window());
             ImGui::MenuItem("Stub Log", nullptr, &m_showStubLog);
             ImGui::MenuItem("Actor Spawner", nullptr, &m_showActorSpawner);
 

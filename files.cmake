@@ -1449,6 +1449,12 @@ set(DUSK_FILES
         src/dusk/imgui/ImGuiActorSpawner.cpp
         src/dusk/imgui/ImGuiBloomWindow.cpp
         src/dusk/imgui/ImGuiBloomWindow.hpp
+        src/dusk/imgui/ImGuiRemasterWindow.cpp
+        src/dusk/imgui/ImGuiRemasterWindow.hpp
+        src/dusk/remaster/remaster_pass.cpp
+        src/dusk/remaster/remaster_pass.hpp
+        src/dusk/remaster/remaster_settings.cpp
+        src/dusk/remaster/remaster_settings.hpp
         src/dusk/imgui/ImGuiCameraOverlay.cpp
         src/dusk/imgui/ImGuiConfig.hpp
         src/dusk/imgui/ImGuiConsole.cpp

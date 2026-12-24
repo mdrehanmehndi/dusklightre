@@ -23,6 +23,7 @@
 #include "dusk/language.hpp"
 #include "dusk/livesplit.h"
 #include "dusk/presentation.hpp"
+#include "dusk/remaster/remaster_settings.hpp"
 #include "dusk/speedrun.h"
 
 #include <aurora/gfx.h>
@@ -811,6 +812,19 @@ SettingsWindow::SettingsWindow(bool prelaunch) : mPrelaunch(prelaunch) {
             });
 
         leftPane.add_section("Post-Processing");
+        leftPane.register_control(
+            leftPane.add_button("Remaster Tuning Panel (M1)").on_pressed([this] {
+                remaster::show_tuning_window() = !remaster::show_tuning_window();
+                if (remaster::show_tuning_window()) {
+                    pop();
+                }
+            }),
+            rightPane, [](Pane& pane) {
+                pane.add_rml(
+                    "Open or close the live Stylized Realism ImGui tuning overlay "
+                    "(bloom, Col0 de-mud, hemisphere bounce, point lights, split-tone, AgX, "
+                    "and JSON preset Save/Load). Touch-friendly toggle for Android.");
+            });
         graphics_tuner_control(*this, leftPane, rightPane,
             GraphicsTunerProps{
                 .option = GraphicsOption::BloomMode,

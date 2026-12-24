@@ -219,11 +219,48 @@ jobs:
         working-directory: platforms/android
         run: ./gradlew :app:assembleRelease --rerun-tasks
 
+      - name: Restore or generate consistent dev signing keystore
+        id: keystore_cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/dusk-remaster-debug.keystore
+          key: dusklightre-android-dev-keystore-v1
+
+      - name: Sign release APK
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
+        run: |
+          set -euo pipefail
+          KS="$HOME/.android/dusk-remaster-debug.keystore"
+          mkdir -p "$HOME/.android"
+          if [ -n "${KEYSTORE_B64:-}" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$KS"
+          elif [ ! -f "$KS" ]; then
+            keytool -genkeypair -v -keystore "$KS" \
+              -storepass android -keypass android \
+              -alias duskremaster \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Dusklight Remaster Dev,O=Local,C=US"
+          fi
+          BT="$ANDROID_HOME/build-tools/36.1.0"
+          UNSIGNED="platforms/android/app/build/outputs/apk/release/app-${{matrix.abi}}-release-unsigned.apk"
+          ALIGNED="platforms/android/app/build/outputs/apk/release/app-${{matrix.abi}}-release-aligned.apk"
+          SIGNED="platforms/android/app/build/outputs/apk/release/app-${{matrix.abi}}-release-signed.apk"
+          "$BT/zipalign" -f -p 4 "$UNSIGNED" "$ALIGNED"
+          "$BT/apksigner" sign \
+            --ks "$KS" \
+            --ks-key-alias duskremaster \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --out "$SIGNED" \
+            "$ALIGNED"
+          "$BT/apksigner" verify --verbose "$SIGNED"
+
       - name: Stage artifacts
         run: |
           mkdir -p upload/sdk
           cp build/*/stub-android-*.so upload/sdk/
-          cp platforms/android/app/build/outputs/apk/release/app-${{matrix.abi}}-release-unsigned.apk upload/
+          cp platforms/android/app/build/outputs/apk/release/app-${{matrix.abi}}-release-signed.apk upload/
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
