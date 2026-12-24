@@ -1,6 +1,7 @@
 #include "dusk/remaster/remaster_pass.hpp"
 
 #include "dusk/logging.h"
+#include "dusk/main.h"
 #include "dusk/remaster/remaster_settings.hpp"
 
 #include "d/d_com_inf_game.h"
@@ -17,10 +18,16 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <sstream>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -435,6 +442,99 @@ GpuState g_gpu;
 aurora::gfx::EncoderTaskId g_bloomTaskId = aurora::gfx::InvalidEncoderTask;
 aurora::gfx::DrawTypeId g_compositeDrawId = aurora::gfx::InvalidDrawType;
 
+// External .wgsl hot-reload state (game thread reads files, worker rebuilds pipelines on gen bump).
+std::mutex g_shaderMutex;
+std::string g_bloomWgslOverride;
+std::string g_compositeWgslOverride;
+std::atomic<uint32_t> g_shaderGen{1};
+uint32_t g_gpuBloomShaderGen = 0;
+uint32_t g_gpuCompositeShaderGen = 0;
+
+std::string try_read_wgsl_override(const char* filename, bool& outLoaded) {
+    outLoaded = false;
+    const std::array<std::filesystem::path, 2> candidates = {
+        ConfigPath / "remaster_shaders" / filename,
+        std::filesystem::path("/storage/emulated/0/Download/Dusk/remaster_shaders") / filename,
+    };
+    for (const auto& p : candidates) {
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(p, ec)) {
+            continue;
+        }
+        std::ifstream in(p, std::ios::in | std::ios::binary);
+        if (!in.is_open()) {
+            continue;
+        }
+        std::ostringstream ss;
+        ss << in.rdbuf();
+        std::string content = ss.str();
+        if (!content.empty()) {
+            outLoaded = true;
+            DuskLog.info("Remaster WGSL override loaded: {} ({} bytes)", p.string(), content.size());
+            return content;
+        }
+    }
+    return {};
+}
+
+void reload_wgsl_overrides_game_thread(bool isManual) {
+    bool bloomFromFile = false;
+    bool compFromFile = false;
+    std::string bloomSrc = try_read_wgsl_override("bloom.wgsl", bloomFromFile);
+    std::string compSrc = try_read_wgsl_override("composite.wgsl", compFromFile);
+    {
+        std::lock_guard lock(g_shaderMutex);
+        g_bloomWgslOverride = std::move(bloomSrc);
+        g_compositeWgslOverride = std::move(compSrc);
+    }
+    auto& diag = mutable_diagnostics();
+    diag.bloomShaderFromFile = bloomFromFile;
+    diag.compositeShaderFromFile = compFromFile;
+    if (isManual) {
+        diag.shaderReloadCount += 1;
+    }
+    g_shaderGen.fetch_add(1u, std::memory_order_release);
+}
+
+void build_bloom_pipelines(const wgpu::Device& device) {
+    std::string srcCopy;
+    {
+        std::lock_guard lock(g_shaderMutex);
+        srcCopy = g_bloomWgslOverride;
+    }
+    const char* code = srcCopy.empty() ? kBloomWgsl : srcCopy.c_str();
+    wgpu::ShaderSourceWGSL wgsl{};
+    wgsl.code = code;
+    wgpu::ShaderModuleDescriptor smDesc{};
+    smDesc.nextInChain = &wgsl;
+    smDesc.label = "Remaster Bloom Shader";
+    auto mod = device.CreateShaderModule(&smDesc);
+
+    auto make_bloom_pipe = [&](const char* label, const char* entry) {
+        wgpu::ColorTargetState target{};
+        target.format = wgpu::TextureFormat::RGBA16Float;
+        target.writeMask = wgpu::ColorWriteMask::All;
+        wgpu::FragmentState fs{};
+        fs.module = mod;
+        fs.entryPoint = entry;
+        fs.targetCount = 1;
+        fs.targets = &target;
+        wgpu::RenderPipelineDescriptor pd{};
+        pd.label = label;
+        pd.layout = g_gpu.bloomPl;
+        pd.vertex.module = mod;
+        pd.vertex.entryPoint = "vs_main";
+        pd.primitive.topology = wgpu::PrimitiveTopology::TriangleList;
+        pd.multisample.count = 1;
+        pd.multisample.mask = UINT32_MAX;
+        pd.fragment = &fs;
+        return device.CreateRenderPipeline(&pd);
+    };
+    g_gpu.bloomExtractPipe = make_bloom_pipe("Remaster Bloom Extract", "fs_extract");
+    g_gpu.bloomBlurPipe = make_bloom_pipe("Remaster Bloom Blur", "fs_blur");
+    g_gpuBloomShaderGen = g_shaderGen.load(std::memory_order_acquire);
+}
+
 // Game-thread cached camera & state
 struct FrameCache {
     bool hasCamera = false;
@@ -540,15 +640,8 @@ void ensure_shared_resources(const wgpu::Device& device, const wgpu::Queue& queu
         reinterpret_cast<const uint8_t*>(dummyHalf), sizeof(dummyHalf), "Remaster Dummy Bloom");
     g_gpu.dummyBloomView = g_gpu.dummyBloom.CreateView();
 
-    // Bloom pipelines
+    // Bloom pipeline layout & pipelines
     {
-        wgpu::ShaderSourceWGSL wgsl{};
-        wgsl.code = kBloomWgsl;
-        wgpu::ShaderModuleDescriptor smDesc{};
-        smDesc.nextInChain = &wgsl;
-        smDesc.label = "Remaster Bloom Shader";
-        auto mod = device.CreateShaderModule(&smDesc);
-
         std::array<wgpu::BindGroupLayoutEntry, 3> entries{};
         entries[0].binding = 0;
         entries[0].visibility = wgpu::ShaderStage::Fragment;
@@ -571,28 +664,7 @@ void ensure_shared_resources(const wgpu::Device& device, const wgpu::Queue& queu
         plDesc.bindGroupLayouts = &g_gpu.bloomBgl;
         g_gpu.bloomPl = device.CreatePipelineLayout(&plDesc);
 
-        auto make_bloom_pipe = [&](const char* label, const char* entry) {
-            wgpu::ColorTargetState target{};
-            target.format = wgpu::TextureFormat::RGBA16Float;
-            target.writeMask = wgpu::ColorWriteMask::All;
-            wgpu::FragmentState fs{};
-            fs.module = mod;
-            fs.entryPoint = entry;
-            fs.targetCount = 1;
-            fs.targets = &target;
-            wgpu::RenderPipelineDescriptor pd{};
-            pd.label = label;
-            pd.layout = g_gpu.bloomPl;
-            pd.vertex.module = mod;
-            pd.vertex.entryPoint = "vs_main";
-            pd.primitive.topology = wgpu::PrimitiveTopology::TriangleList;
-            pd.multisample.count = 1;
-            pd.multisample.mask = UINT32_MAX;
-            pd.fragment = &fs;
-            return device.CreateRenderPipeline(&pd);
-        };
-        g_gpu.bloomExtractPipe = make_bloom_pipe("Remaster Bloom Extract", "fs_extract");
-        g_gpu.bloomBlurPipe = make_bloom_pipe("Remaster Bloom Blur", "fs_blur");
+        build_bloom_pipelines(device);
     }
 
     // Composite bind group layout
@@ -671,7 +743,9 @@ void ensure_bloom_targets(const wgpu::Device& device, uint32_t width, uint32_t h
 }
 
 void ensure_composite_pipeline(const wgpu::Device& device, const aurora::gfx::RenderTargetLayout& layout) {
-    if (g_gpu.compositePipe && g_gpu.compositeLayoutValid && g_gpu.compositeLayoutKey == layout.key) {
+    const uint32_t currentGen = g_shaderGen.load(std::memory_order_acquire);
+    if (g_gpu.compositePipe && g_gpu.compositeLayoutValid &&
+        g_gpu.compositeLayoutKey == layout.key && g_gpuCompositeShaderGen == currentGen) {
         return;
     }
     g_gpu.compositePipe = nullptr;
@@ -680,12 +754,19 @@ void ensure_composite_pipeline(const wgpu::Device& device, const aurora::gfx::Re
         return;
     }
 
+    std::string srcCopy;
+    {
+        std::lock_guard lock(g_shaderMutex);
+        srcCopy = g_compositeWgslOverride;
+    }
+    const char* code = srcCopy.empty() ? kCompositeWgsl : srcCopy.c_str();
     wgpu::ShaderSourceWGSL wgsl{};
-    wgsl.code = kCompositeWgsl;
+    wgsl.code = code;
     wgpu::ShaderModuleDescriptor smDesc{};
     smDesc.nextInChain = &wgsl;
     smDesc.label = "Remaster Composite Shader";
     auto mod = device.CreateShaderModule(&smDesc);
+    g_gpuCompositeShaderGen = currentGen;
 
     std::array<wgpu::ColorTargetState, aurora::gfx::MaxColorAttachments> targets{};
     const uint32_t count = std::min<uint32_t>(layout.colorAttachmentCount, aurora::gfx::MaxColorAttachments);
@@ -736,6 +817,9 @@ void bloom_task_callback(const aurora::gfx::EncoderTaskContext& ctx,
     }
 
     ensure_shared_resources(ctx.device, ctx.queue);
+    if (g_gpuBloomShaderGen != g_shaderGen.load(std::memory_order_acquire)) {
+        build_bloom_pipelines(ctx.device);
+    }
     tick_retired_targets();
     ensure_bloom_targets(ctx.device, payload.width, payload.height);
 
@@ -847,6 +931,11 @@ void composite_draw_callback(const aurora::gfx::DrawContext& ctx,
 }
 
 void ensure_registered() {
+    static bool s_loadedOverridesOnce = false;
+    if (!s_loadedOverridesOnce) {
+        s_loadedOverridesOnce = true;
+        reload_wgsl_overrides_game_thread(false);
+    }
     if (g_bloomTaskId == aurora::gfx::InvalidEncoderTask) {
         g_bloomTaskId = aurora::gfx::register_encoder_task_type({
             .label = "Remaster Bloom",
@@ -1213,7 +1302,12 @@ void run_pre_hud_pass() {
     dp.uniformSize = cuRange.size;
     if (aurora::gfx::push_custom_draw(g_compositeDrawId, &dp, sizeof(dp))) {
         diag.passExecuted = true;
+        mark_hotfix_boot_healthy();
     }
+}
+
+void request_shader_reload() {
+    reload_wgsl_overrides_game_thread(true);
 }
 
 void shutdown() {

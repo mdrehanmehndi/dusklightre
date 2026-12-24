@@ -1,0 +1,69 @@
+name: Build Android Hotfix .so
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag, or commit to build"
+        required: false
+        default: "feat/remaster-m1"
+
+env:
+  SCCACHE_GHA_ENABLED: "true"
+  RUSTC_WRAPPER: "sccache"
+  ANDROID_NDK_VERSION: "29.0.14206865"
+
+jobs:
+  build-android-so:
+    name: Build Android ARM64 .so (Hotfix Only)
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.ref_name }}
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get -y install ninja-build
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+
+      - name: Install Android NDK
+        run: sdkmanager "platforms;android-36" "ndk;${ANDROID_NDK_VERSION}"
+
+      - name: Install Rust Android target
+        run: |
+          rustup toolchain install stable
+          rustup target add aarch64-linux-android
+
+      - name: Setup sccache
+        uses: mozilla-actions/sccache-action@v0.0.10
+
+      - name: Configure CMake
+        run: cmake --preset x-android-ci-arm64
+
+      - name: Build native library only (no Gradle/APK)
+        run: cmake --build --preset x-android-ci-arm64 --target dusklight
+
+      - name: Stage hotfix .so
+        run: |
+          mkdir -p upload-so
+          SO_PATH=$(find build/android-arm64 -maxdepth 3 -name 'libdusklight.so' -type f | head -n 1)
+          test -n "$SO_PATH"
+          cp "$SO_PATH" upload-so/libdusklight.so
+          cp "$SO_PATH" upload-so/libmain.so
+          sha256sum upload-so/libmain.so upload-so/libdusklight.so > upload-so/SHA256SUMS.txt
+          ls -lh upload-so/
+
+      - name: Upload hotfix .so artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: dusklight-hotfix-so-arm64
+          path: upload-so/

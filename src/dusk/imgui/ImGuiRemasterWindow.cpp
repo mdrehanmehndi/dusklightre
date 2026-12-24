@@ -1,11 +1,13 @@
 #include "dusk/imgui/ImGuiRemasterWindow.hpp"
 
 #include "dusk/imgui/ImGuiEngine.hpp"
+#include "dusk/remaster/remaster_pass.hpp"
 #include "dusk/remaster/remaster_settings.hpp"
 
 #include <imgui.h>
 
 #include <cstdio>
+#include <cstring>
 #include <string>
 
 namespace dusk {
@@ -81,9 +83,16 @@ void DrawRemasterTuningWindow() {
         remaster::reset_defaults();
         set_status("Reset to Stylized Realism defaults");
     }
+    ImGui::SameLine();
+    if (ImGui::Button("Reload Shaders")) {
+        remaster::request_shader_reload();
+        set_status("Reloaded WGSL overrides (or built-in fallback)");
+    }
 
     if (!s_statusMessage.empty()) {
+        ImGui::PushTextWrapPos(0.0f);
         ImGui::TextColored(ImVec4(0.65f, 0.92f, 0.55f, 1.0f), "%s", s_statusMessage.c_str());
+        ImGui::PopTextWrapPos();
     }
 
     ImGui::Checkbox("Enable Stylized Realism (Master)", &s.enabled);
@@ -146,6 +155,50 @@ void DrawRemasterTuningWindow() {
         ImGui::Checkbox("Bypass in Dark/Twilight State", &s.respectDarkWorld);
         ImGui::Checkbox("Bypass in Wolf Senses Mono", &s.respectMonoFilter);
         ImGui::Checkbox("Attenuate in Interiors/Dungeons", &s.respectInteriors);
+    }
+
+    if (ImGui::CollapsingHeader("Hotfix & Shader Reload", ImGuiTreeNodeFlags_DefaultOpen)) {
+        static bool s_hfInit = false;
+        static bool s_hfEnabled = true;
+        static char s_hfFolder[256] = "/storage/emulated/0/Download/DuskHotfix";
+        const auto hf = remaster::get_hotfix_status();
+        if (!s_hfInit && hf.supported) {
+            s_hfEnabled = hf.enabled;
+            if (!hf.folderPath.empty()) {
+                std::strncpy(s_hfFolder, hf.folderPath.c_str(), sizeof(s_hfFolder) - 1);
+                s_hfFolder[sizeof(s_hfFolder) - 1] = '\0';
+            }
+            s_hfInit = true;
+        }
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::Text("Loaded: %s", hf.loadedSource.c_str());
+        if (!hf.lastError.empty()) {
+            ImGui::TextColored(ImVec4(1.0f, 0.72f, 0.35f, 1.0f), "Status: %s", hf.lastError.c_str());
+        }
+        if (hf.supported) {
+            if (ImGui::Checkbox("Enable DuskHotfix (.so auto-load)", &s_hfEnabled)) {
+                remaster::set_hotfix_enabled(s_hfEnabled);
+                set_status(s_hfEnabled ? "Hotfix enabled (restart app)" : "Hotfix disabled (restart app)");
+            }
+            ImGui::InputText("Hotfix Folder", s_hfFolder, sizeof(s_hfFolder));
+            if (ImGui::Button("Apply Folder")) {
+                remaster::set_hotfix_folder_path(s_hfFolder);
+                set_status("Updated hotfix folder (restart app)");
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Revert to Bundled APK")) {
+                remaster::revert_hotfix_to_bundled();
+                s_hfEnabled = false;
+                set_status("Reverted to Bundled APK (restart app)");
+            }
+        }
+        ImGui::Separator();
+        ImGui::Text("WGSL Shaders — Bloom: %s | Composite: %s | Reloads: %d",
+            diag.bloomShaderFromFile ? "File" : "Built-in",
+            diag.compositeShaderFromFile ? "File" : "Built-in",
+            diag.shaderReloadCount);
+        ImGui::TextDisabled("Override dir: /storage/emulated/0/Download/Dusk/remaster_shaders/");
+        ImGui::PopTextWrapPos();
     }
 
     ImGui::End();

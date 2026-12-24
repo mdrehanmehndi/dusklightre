@@ -8,6 +8,11 @@
 #include <algorithm>
 #include <fstream>
 
+#if defined(__ANDROID__)
+#include <jni.h>
+#include <SDL3/SDL_system.h>
+#endif
+
 namespace dusk::remaster {
 namespace {
 
@@ -189,6 +194,153 @@ void ensure_loaded() {
     }
     s_loadedOnce = true;
     load_preset();
+}
+
+#if defined(__ANDROID__)
+namespace {
+jclass find_hotfix_class(JNIEnv* env) {
+    if (env == nullptr) {
+        return nullptr;
+    }
+    return env->FindClass("dev/twilitrealm/dusk/DuskHotfix");
+}
+
+std::string jstring_to_std(JNIEnv* env, jstring js) {
+    if (env == nullptr || js == nullptr) {
+        return {};
+    }
+    const char* chars = env->GetStringUTFChars(js, nullptr);
+    if (chars == nullptr) {
+        return {};
+    }
+    std::string out(chars);
+    env->ReleaseStringUTFChars(js, chars);
+    env->DeleteLocalRef(js);
+    return out;
+}
+
+void clear_jni_exc(JNIEnv* env) {
+    if (env != nullptr && env->ExceptionCheck()) {
+        env->ExceptionClear();
+    }
+}
+}  // namespace
+#endif
+
+HotfixStatus get_hotfix_status() {
+    HotfixStatus st;
+#if defined(__ANDROID__)
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+    jclass cls = find_hotfix_class(env);
+    if (cls == nullptr) {
+        clear_jni_exc(env);
+        return st;
+    }
+    st.supported = true;
+    if (jmethodID m = env->GetStaticMethodID(cls, "isEnabled", "()Z")) {
+        st.enabled = env->CallStaticBooleanMethod(cls, m) != JNI_FALSE;
+    }
+    clear_jni_exc(env);
+    if (jmethodID m = env->GetStaticMethodID(cls, "isLoadedFromHotfix", "()Z")) {
+        st.loadedFromHotfix = env->CallStaticBooleanMethod(cls, m) != JNI_FALSE;
+    }
+    clear_jni_exc(env);
+    if (jmethodID m = env->GetStaticMethodID(cls, "getFolderPath", "()Ljava/lang/String;")) {
+        auto* js = static_cast<jstring>(env->CallStaticObjectMethod(cls, m));
+        st.folderPath = jstring_to_std(env, js);
+    }
+    clear_jni_exc(env);
+    if (jmethodID m = env->GetStaticMethodID(cls, "getLoadedSource", "()Ljava/lang/String;")) {
+        auto* js = static_cast<jstring>(env->CallStaticObjectMethod(cls, m));
+        st.loadedSource = jstring_to_std(env, js);
+    }
+    clear_jni_exc(env);
+    if (jmethodID m = env->GetStaticMethodID(cls, "getLastError", "()Ljava/lang/String;")) {
+        auto* js = static_cast<jstring>(env->CallStaticObjectMethod(cls, m));
+        st.lastError = jstring_to_std(env, js);
+    }
+    clear_jni_exc(env);
+    env->DeleteLocalRef(cls);
+#else
+    st.supported = false;
+    st.loadedSource = "Desktop build";
+#endif
+    return st;
+}
+
+void set_hotfix_enabled(bool enabled) {
+#if defined(__ANDROID__)
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+    jclass cls = find_hotfix_class(env);
+    if (cls != nullptr) {
+        if (jmethodID m = env->GetStaticMethodID(cls, "setEnabled", "(Z)V")) {
+            env->CallStaticVoidMethod(cls, m, enabled ? JNI_TRUE : JNI_FALSE);
+        }
+        clear_jni_exc(env);
+        env->DeleteLocalRef(cls);
+    } else {
+        clear_jni_exc(env);
+    }
+#else
+    (void)enabled;
+#endif
+}
+
+void set_hotfix_folder_path(const std::string& path) {
+#if defined(__ANDROID__)
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+    jclass cls = find_hotfix_class(env);
+    if (cls != nullptr) {
+        if (jmethodID m = env->GetStaticMethodID(cls, "setFolderPath", "(Ljava/lang/String;)V")) {
+            jstring js = env->NewStringUTF(path.c_str());
+            env->CallStaticVoidMethod(cls, m, js);
+            env->DeleteLocalRef(js);
+        }
+        clear_jni_exc(env);
+        env->DeleteLocalRef(cls);
+    } else {
+        clear_jni_exc(env);
+    }
+#else
+    (void)path;
+#endif
+}
+
+void revert_hotfix_to_bundled() {
+#if defined(__ANDROID__)
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+    jclass cls = find_hotfix_class(env);
+    if (cls != nullptr) {
+        if (jmethodID m = env->GetStaticMethodID(cls, "revertToBundled", "()V")) {
+            env->CallStaticVoidMethod(cls, m);
+        }
+        clear_jni_exc(env);
+        env->DeleteLocalRef(cls);
+    } else {
+        clear_jni_exc(env);
+    }
+#endif
+}
+
+void mark_hotfix_boot_healthy() {
+#if defined(__ANDROID__)
+    static bool s_confirmed = false;
+    if (s_confirmed) {
+        return;
+    }
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+    jclass cls = find_hotfix_class(env);
+    if (cls != nullptr) {
+        if (jmethodID m = env->GetStaticMethodID(cls, "markBootHealthy", "()V")) {
+            env->CallStaticVoidMethod(cls, m);
+            s_confirmed = true;
+        }
+        clear_jni_exc(env);
+        env->DeleteLocalRef(cls);
+    } else {
+        clear_jni_exc(env);
+    }
+#endif
 }
 
 }  // namespace dusk::remaster

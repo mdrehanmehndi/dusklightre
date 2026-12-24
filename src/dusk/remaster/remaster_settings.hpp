@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <string>
 
 namespace dusk::remaster {
 
@@ -68,6 +69,18 @@ struct RemasterDiagnostics {
     float effectWeight = 0.0f;
     float col0ActiveWeight = 0.0f;
     bool passExecuted = false;
+    bool bloomShaderFromFile = false;
+    bool compositeShaderFromFile = false;
+    int shaderReloadCount = 0;
+};
+
+struct HotfixStatus {
+    bool supported = false;
+    bool enabled = true;
+    bool loadedFromHotfix = false;
+    std::string folderPath;
+    std::string loadedSource;
+    std::string lastError;
 };
 
 RemasterSettings& settings();
@@ -81,5 +94,12 @@ void reset_defaults();
 bool save_preset();
 bool load_preset();
 void ensure_loaded();
+
+// DuskHotfix Android bridge (safe no-ops on non-Android platforms)
+HotfixStatus get_hotfix_status();
+void set_hotfix_enabled(bool enabled);
+void set_hotfix_folder_path(const std::string& path);
+void revert_hotfix_to_bundled();
+void mark_hotfix_boot_healthy();
 
 }  // namespace dusk::remaster

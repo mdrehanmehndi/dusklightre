@@ -18,6 +18,9 @@ bool should_suppress_vanilla_bloom();
 // Returns the multiplier to apply to vanilla EFB bloom when not fully suppressed.
 float vanilla_bloom_scale();
 
+// Reloads optional external .wgsl overrides from <data>/remaster_shaders/ on the next frame.
+void request_shader_reload();
+
 // Releases owned GPU objects (called on shutdown if needed).
 void shutdown();
 

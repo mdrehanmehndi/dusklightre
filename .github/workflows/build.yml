@@ -229,16 +229,27 @@ jobs:
       - name: Sign release APK
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_DEBUG_KEYSTORE_PASS }}
+          KEY_PASS: ${{ secrets.ANDROID_DEBUG_KEY_PASS }}
+          KEY_ALIAS: ${{ secrets.ANDROID_DEBUG_KEY_ALIAS }}
         run: |
           set -euo pipefail
           KS="$HOME/.android/dusk-remaster-debug.keystore"
+          KS_PASS="${KEYSTORE_PASS:-android}"
+          K_PASS="${KEY_PASS:-$KS_PASS}"
+          K_ALIAS="${KEY_ALIAS:-duskremaster}"
           mkdir -p "$HOME/.android"
           if [ -n "${KEYSTORE_B64:-}" ]; then
+            echo "Using permanent keystore from ANDROID_DEBUG_KEYSTORE_B64 secret"
             echo "$KEYSTORE_B64" | base64 -d > "$KS"
-          elif [ ! -f "$KS" ]; then
+          elif [ -f "$KS" ]; then
+            echo "::warning::ANDROID_DEBUG_KEYSTORE_B64 secret not set; using cached keystore (expires after 7 days unused)."
+            echo "To pin permanently: gh secret set ANDROID_DEBUG_KEYSTORE_B64 -R mdrehanmehndi/dusklightre < keystore.b64"
+          else
+            echo "::warning::Generating new dev keystore (not pinned). Pin it with ANDROID_DEBUG_KEYSTORE_B64 to guarantee in-place upgrades forever."
             keytool -genkeypair -v -keystore "$KS" \
-              -storepass android -keypass android \
-              -alias duskremaster \
+              -storepass "$KS_PASS" -keypass "$K_PASS" \
+              -alias "$K_ALIAS" \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Dusklight Remaster Dev,O=Local,C=US"
           fi
@@ -249,9 +260,9 @@ jobs:
           "$BT/zipalign" -f -p 4 "$UNSIGNED" "$ALIGNED"
           "$BT/apksigner" sign \
             --ks "$KS" \
-            --ks-key-alias duskremaster \
-            --ks-pass pass:android \
-            --key-pass pass:android \
+            --ks-key-alias "$K_ALIAS" \
+            --ks-pass "pass:$KS_PASS" \
+            --key-pass "pass:$K_PASS" \
             --out "$SIGNED" \
             "$ALIGNED"
           "$BT/apksigner" verify --verbose "$SIGNED"

@@ -14,10 +14,23 @@ import java.io.OutputStream;
 
 public class DuskActivity extends BorealisActivity {
     private static final String TAG = "DuskActivity";
+    private boolean mHotfixMainLoaded = false;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         extractBundledMods();
+        // Run DuskHotfix BEFORE SDLActivity.onCreate() loads libmain.so.
+        mHotfixMainLoaded = DuskHotfix.loadMainIfHotfix(this);
         super.onCreate(savedInstanceState);
+    }
+
+    @Override
+    protected String[] getLibraries() {
+        // When DuskHotfix already loaded libmain.so via System.load(), skip SDL's loadLibrary("main").
+        if (mHotfixMainLoaded) {
+            return new String[0];
+        }
+        return super.getLibraries();
     }
 
     // Bundled mod packages ship as APK assets, which the native loader cannot read directly;
