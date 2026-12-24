@@ -53,7 +53,10 @@ void DrawRemasterTuningWindow() {
         }
     }
 
-    ImGui::SetNextWindowSize(ImVec2(480.0f, 640.0f), ImGuiCond_FirstUseEver);
+    const ImVec2 remasterVp = ImGui::GetMainViewport()->WorkSize;
+    ImGui::SetNextWindowPos(ImVec2(remasterVp.x * 0.04f, remasterVp.y * 0.06f), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(ImVec2(remasterVp.x * 0.65f, remasterVp.y * 0.82f), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(remasterVp.x * 0.45f, remasterVp.y * 0.50f), ImVec2(remasterVp.x * 0.96f, remasterVp.y * 0.94f));
     ImGui::SetNextWindowBgAlpha(0.88f);
     if (!ImGui::Begin("Remaster Tuning (M1)", &open)) {
         ImGui::End();
