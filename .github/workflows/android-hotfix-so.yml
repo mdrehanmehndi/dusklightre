@@ -60,11 +60,11 @@ jobs:
       - name: Stage hotfix .so
         run: |
           mkdir -p upload-so
-          SO_PATH=$(find build/android-arm64 -maxdepth 3 -name 'libdusklight.so' -type f | head -n 1)
+          SO_PATH=$(find build/android-arm64 -maxdepth 6 \( -name 'libmain.so' -o -name 'libdusklight.so' \) -type f | head -n 1)
+          echo "Found SO_PATH=$SO_PATH"
           test -n "$SO_PATH"
-          cp "$SO_PATH" upload-so/libdusklight.so
           cp "$SO_PATH" upload-so/libmain.so
-          sha256sum upload-so/libmain.so upload-so/libdusklight.so > upload-so/SHA256SUMS.txt
+          sha256sum upload-so/libmain.so > upload-so/SHA256SUMS.txt
           ls -lh upload-so/
 
       - name: Upload hotfix .so artifact
