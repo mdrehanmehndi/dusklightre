@@ -64,7 +64,7 @@ jobs:
           echo "Found SO_PATH=$SO_PATH"
           test -n "$SO_PATH"
           cp "$SO_PATH" upload-so/libmain.so
-          sha256sum upload-so/libmain.so > upload-so/SHA256SUMS.txt
+          (cd upload-so && sha256sum libmain.so > SHA256SUMS.txt)
           ls -lh upload-so/
 
       - name: Upload hotfix .so artifact

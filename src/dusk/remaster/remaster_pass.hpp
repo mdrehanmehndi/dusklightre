@@ -14,6 +14,7 @@ void run_pre_hud_pass();
 
 // Returns true when vanilla EFB bloom should be bypassed for the current frame.
 bool should_suppress_vanilla_bloom();
+bool should_suppress_vanilla_sky();
 
 // Returns the multiplier to apply to vanilla EFB bloom when not fully suppressed.
 float vanilla_bloom_scale();

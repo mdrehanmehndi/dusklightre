@@ -71,7 +71,7 @@ void DrawRemasterTuningWindow() {
     ImGui::SetNextWindowSize(ImVec2(vp.x * 0.66f, vp.y * 0.84f), ImGuiCond_Appearing);
     ImGui::SetNextWindowSizeConstraints(ImVec2(vp.x * 0.45f, vp.y * 0.50f), ImVec2(vp.x * 0.96f, vp.y * 0.94f));
     ImGui::SetNextWindowBgAlpha(0.90f);
-    if (!ImGui::Begin("Remaster Tuning (M2A)", &open)) {
+    if (!ImGui::Begin("Remaster Tuning (M2B)", &open)) {
         ImGui::End();
         return;
     }

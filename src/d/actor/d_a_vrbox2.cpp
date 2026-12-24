@@ -6,6 +6,7 @@
 #include "d/dolzel_rel.h" // IWYU pragma: keep
 
 #include "d/actor/d_a_vrbox2.h"
+#include "dusk/remaster/remaster_pass.hpp"
 #include "d/d_com_inf_game.h"
 #include "f_pc/f_pc_name.h"
 #include "d/d_kankyo_rain.h"
@@ -127,7 +128,8 @@ static int daVrbox2_Draw(vrbox2_class* i_this) {
     }
 
     dComIfGd_setListSky();
-    mDoMtx_stack_c::transS(dComIfGd_getInvViewMtx()[0][3], dComIfGd_getInvViewMtx()[1][3] - f29,
+    if (!dusk::remaster::should_suppress_vanilla_sky()) {
+mDoMtx_stack_c::transS(dComIfGd_getInvViewMtx()[0][3], dComIfGd_getInvViewMtx()[1][3] - f29,
                            dComIfGd_getInvViewMtx()[2][3]);
     kasumim_model_p->setBaseTRMtx(mDoMtx_stack_c::get());
     mDoExt_modelUpdateDL(kasumim_model_p);
@@ -136,6 +138,7 @@ static int daVrbox2_Draw(vrbox2_class* i_this) {
                            dComIfGd_getInvViewMtx()[2][3]);
     kumo_model_p->setBaseTRMtx(mDoMtx_stack_c::get());
     mDoExt_modelUpdateDL(kumo_model_p);
+    }
 
     if (dStage_stagInfo_GetArg0(dComIfGp_getStage()->getStagInfo()) != 0 && sun_model_p != NULL &&
         sun_p != NULL && sun_p->mSunAlpha > 0.0f)

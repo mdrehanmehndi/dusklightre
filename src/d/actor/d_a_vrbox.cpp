@@ -8,6 +8,7 @@
 #include "d/actor/d_a_vrbox.h"
 #include "JSystem/J3DGraphBase/J3DMaterial.h"
 #include "f_op/f_op_actor_mng.h"
+#include "dusk/remaster/remaster_pass.hpp"
 
 static int daVrbox_color_set(vrbox_class* i_this);
 
@@ -18,7 +19,7 @@ static int daVrbox_Draw(vrbox_class* i_this) {
 
     daVrbox_color_set(i_this);
 
-    if (g_env_light.hide_vrbox) {
+    if (g_env_light.hide_vrbox || dusk::remaster::should_suppress_vanilla_sky()) {
         return 1;
     }
 

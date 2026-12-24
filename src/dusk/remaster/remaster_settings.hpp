@@ -22,9 +22,9 @@ struct RemasterSettings {
 
     // Pre-lighting Col0 olive-mud neutralization (calibrated M2 defaults: no chalky lift, no pink roofs)
     float col0DemudStrength = 0.34f;
-    float col0Lift = 0.015f;
-    float col0DesatOlive = 0.16f;
-    float col0WarmBias = 0.14f;
+    float col0Lift = 0.000f;
+    float col0DesatOlive = 0.22f;
+    float col0WarmBias = 0.00f;
     float interiorDemudScale = 0.18f;
 
     // Hemisphere sky/ground bounce
@@ -46,7 +46,7 @@ struct RemasterSettings {
     // Cool indigo-slate shadows (#263854)
     std::array<float, 3> shadowTint{0.149f, 0.220f, 0.329f};
     float splitToneStrength = 0.40f;
-    float shadowLift = 0.008f;
+    float shadowLift = 0.000f;
     float saturation = 1.12f;
     float contrast = 1.12f;
     bool agxEnabled = true;
@@ -67,23 +67,23 @@ struct RemasterSettings {
 
     // Milestone 2A: Cool-Blue Aerial Cliff Haze & World-Space Valley Mist
     bool mistEnabled = true;
-    float aerialHazeDensity = 0.34f;
+    float aerialHazeDensity = 0.36f;
     float aerialHazeStart = 1800.0f;
-    float aerialHazeRange = 14000.0f;
+    float aerialHazeRange = 12000.0f;
     std::array<float, 3> aerialHazeColor{0.48f, 0.67f, 0.82f};
-    float valleyMistDensity = 0.48f;
+    float valleyMistDensity = 0.24f;
     float valleyMistHeight = 520.0f;
     float valleyMistStart = 850.0f;
     float valleyMistBaseOffset = -120.0f;
 
     // Milestone 2A: Directional Sun Sculpting, Screen-Space Contact Shadows (SSCS) & Contact AO
     bool sunRelightEnabled = true;
-    float sunDirectBoost = 0.24f;
-    float sunShadowCoolness = 0.22f;
-    bool contactShadowEnabled = true;
+    float sunDirectBoost = 0.42f;
+    float sunShadowCoolness = 0.38f;
+    bool contactShadowEnabled = false;
     float contactShadowStrength = 0.42f;
     float contactShadowDistance = 120.0f;
-    bool contactAoEnabled = true;
+    bool contactAoEnabled = false;
     float contactAoStrength = 0.38f;
     float contactAoRadius = 26.0f;
 
