@@ -932,13 +932,23 @@ void ensure_gpu_resources(const aurora::gfx::DrawContext& ctx, bool reversedZ, u
     auto mod = ctx.device.CreateShaderModule(&smd);
 
     wgpu::VertexAttribute vAttrs[3]{};
-    vAttrs[0] = {wgpu::VertexFormat::Float32x3, offsetof(FloraVertex, pos), 0};
-    vAttrs[1] = {wgpu::VertexFormat::Float32x3, offsetof(FloraVertex, nrm), 1};
-    vAttrs[2] = {wgpu::VertexFormat::Float32x2, offsetof(FloraVertex, meta), 2};
+    vAttrs[0].format = wgpu::VertexFormat::Float32x3;
+    vAttrs[0].offset = offsetof(FloraVertex, pos);
+    vAttrs[0].shaderLocation = 0;
+    vAttrs[1].format = wgpu::VertexFormat::Float32x3;
+    vAttrs[1].offset = offsetof(FloraVertex, nrm);
+    vAttrs[1].shaderLocation = 1;
+    vAttrs[2].format = wgpu::VertexFormat::Float32x2;
+    vAttrs[2].offset = offsetof(FloraVertex, meta);
+    vAttrs[2].shaderLocation = 2;
 
     wgpu::VertexAttribute iAttrs[2]{};
-    iAttrs[0] = {wgpu::VertexFormat::Float32x4, offsetof(FloraInstance, posScale), 3};
-    iAttrs[1] = {wgpu::VertexFormat::Float32x4, offsetof(FloraInstance, rotTint), 4};
+    iAttrs[0].format = wgpu::VertexFormat::Float32x4;
+    iAttrs[0].offset = offsetof(FloraInstance, posScale);
+    iAttrs[0].shaderLocation = 3;
+    iAttrs[1].format = wgpu::VertexFormat::Float32x4;
+    iAttrs[1].offset = offsetof(FloraInstance, rotTint);
+    iAttrs[1].shaderLocation = 4;
 
     wgpu::VertexBufferLayout vbls[2]{};
     vbls[0].arrayStride = sizeof(FloraVertex);
