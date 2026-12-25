@@ -40,18 +40,18 @@ struct RemasterSettings {
     float pointLightSpecStrength = 0.28f;
 
     // Split-tone palette + exposure + Minimal AgX (calibrated non-chalky stylized PBR)
-    float exposure = 0.96f;
+    float exposure = 0.94f;
     // Warm golden-cream highlights (#FFE6B8)
     std::array<float, 3> highlightTint{1.000f, 0.902f, 0.722f};
     // Cool indigo-slate shadows (#263854)
     std::array<float, 3> shadowTint{0.149f, 0.220f, 0.329f};
-    float splitToneStrength = 0.40f;
+    float splitToneStrength = 0.28f;
     float shadowLift = 0.000f;
-    float saturation = 1.12f;
-    float contrast = 1.12f;
+    float saturation = 1.00f;
+    float contrast = 1.06f;
     bool agxEnabled = true;
-    float agxPunch = 1.14f;
-    float agxLookSat = 1.08f;
+    float agxPunch = 1.06f;
+    float agxLookSat = 1.04f;
 
     // Milestone 2A: Full Multi-Layer Sky Dome, Sculptural Cumulus Clouds & God-Rays
     bool skyEnabled = true;
@@ -67,19 +67,26 @@ struct RemasterSettings {
 
     // Milestone 2A: Cool-Blue Aerial Cliff Haze & World-Space Valley Mist
     bool mistEnabled = true;
-    float aerialHazeDensity = 0.36f;
-    float aerialHazeStart = 1800.0f;
-    float aerialHazeRange = 12000.0f;
+    float aerialHazeDensity = 0.42f;
+    float aerialHazeStart = 750.0f;
+    float aerialHazeRange = 5500.0f;
     std::array<float, 3> aerialHazeColor{0.48f, 0.67f, 0.82f};
-    float valleyMistDensity = 0.24f;
+    float valleyMistDensity = 0.36f;
     float valleyMistHeight = 520.0f;
     float valleyMistStart = 850.0f;
     float valleyMistBaseOffset = -120.0f;
 
     // Milestone 2A: Directional Sun Sculpting, Screen-Space Contact Shadows (SSCS) & Contact AO
+    bool worldShadowsEnabled = true;
+    float worldShadowStrength = 0.85f;
+    float volumetricFogStrength = 0.42f;
+    bool previewOverrideEnabled = false;
+    float previewHour = 16.5f;
+    float previewRain = 0.0f;
+    float previewSnow = 0.0f;
     bool sunRelightEnabled = true;
-    float sunDirectBoost = 0.42f;
-    float sunShadowCoolness = 0.38f;
+    float sunDirectBoost = 0.54f;
+    float sunShadowCoolness = 0.60f;
     bool contactShadowEnabled = false;
     float contactShadowStrength = 0.42f;
     float contactShadowDistance = 120.0f;

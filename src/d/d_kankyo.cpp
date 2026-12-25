@@ -1,6 +1,7 @@
 #include "d/dolzel.h" // IWYU pragma: keep
 
 #include "d/d_kankyo.h"
+#include "dusk/remaster/remaster_pass.hpp"
 #include "dusk/memory.h"
 #ifdef __REVOLUTION_SDK__
 #include <revolution.h>
@@ -2392,6 +2393,7 @@ void dScnKy_env_light_c::setLight() {
                 dKy_WolfPowerup_AmbCol(&actor_amb_col);
                 dKy_WolfPowerup_BgAmbCol(&bg_amb_col[0]);
             }
+            dusk::remaster::rebalance_kankyo_ambient(&actor_amb_col, bg_amb_col);
 
             bg_amb_col[1].a = (u8)kankyo_color_ratio_set(
                 prev_pal_start_p->BG1_amb_alpha, prev_pal_end_p->BG1_amb_alpha, color_ratio,

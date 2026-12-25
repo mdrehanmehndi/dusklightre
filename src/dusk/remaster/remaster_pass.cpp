@@ -82,8 +82,10 @@ struct alignas(16) CompositeUniforms {
     float biomeParams[4] = {};       // x = underwaterFactor, y = underwaterCaustics, z = rainWetnessBoost, w = snowCoolShift
     float vanillaSkyCol[4] = {};     // xyz = vanilla vrbox sky color (0..1), w = sunDirViewX hint (unused, reserved)
     GpuPointLight lights[kMaxPointLights]{};
+    float lightVP[16] = {};
+    float shadowParams[4] = {};
 };
-static_assert(sizeof(CompositeUniforms) == 1008);
+static_assert(sizeof(CompositeUniforms) == 1088);
 
 struct BloomTaskPayload {
     WGPUTextureView sceneColor = nullptr;
@@ -216,6 +218,8 @@ struct CompositeUniforms {
     biome_params: vec4f,
     vanilla_sky_col: vec4f,
     lights: array<PointLight, 16>,
+    light_vp: mat4x4f,
+    shadow_params: vec4f,
 };
 @group(0) @binding(0) var<uniform> u: CompositeUniforms;
 @group(0) @binding(1) var scene_color_tex: texture_2d<f32>;
@@ -223,6 +227,8 @@ struct CompositeUniforms {
 @group(0) @binding(3) var scene_normal_tex: texture_2d<f32>;
 @group(0) @binding(4) var bloom_tex: texture_2d<f32>;
 @group(0) @binding(5) var lin_samp: sampler;
+@group(0) @binding(6) var shadow_map_tex: texture_depth_2d;
+@group(0) @binding(7) var shadow_cmp_samp: sampler_comparison;
 
 struct VsOut {
     @builtin(position) pos: vec4f,
@@ -275,104 +281,145 @@ fn vnoise2(p: vec2f) -> f32 {
     );
 }
 
-fn fbm5(p_in: vec2f) -> f32 {
+fn fbm4(p_in: vec2f) -> f32 {
     var p = p_in;
     var sum = 0.0;
-    var amp = 0.50;
+    var amp = 0.52;
     let rot = mat2x2f(vec2f(0.80, -0.60), vec2f(0.60, 0.80));
     sum += vnoise2(p) * amp; p = rot * p * 2.03 + vec2f(17.1, 31.7); amp *= 0.50;
     sum += vnoise2(p) * amp; p = rot * p * 2.05 + vec2f(11.3, 23.9); amp *= 0.50;
     sum += vnoise2(p) * amp; p = rot * p * 2.07 + vec2f(7.7, 13.3);  amp *= 0.50;
-    sum += vnoise2(p) * amp; p = rot * p * 2.04 + vec2f(5.3, 19.1);  amp *= 0.50;
     sum += vnoise2(p) * amp;
     return sum;
 }
 
-fn eval_cloud_density(uv: vec2f, detail_amt: f32, coverage: f32, softness: f32) -> f32 {
-    let base_n = fbm5(uv * 0.78);
-    let warp_n = vnoise2(uv * 1.95 + vec2f(base_n * 1.35, -base_n * 1.05));
-    let combined = mix(base_n, base_n * 0.66 + warp_n * 0.44, detail_amt);
-    let thresh = clamp(0.74 - coverage * 0.42, 0.25, 0.72);
-    let edge = max(0.08, softness * 0.28);
-    return smoothstep(thresh, thresh + edge, combined);
+fn hg_phase(cos_theta: f32, g: f32) -> f32 {
+    let g2 = g * g;
+    let denom = max(1.0 + g2 - 2.0 * g * cos_theta, 0.12);
+    return clamp((1.0 - g2) / (4.0 * 3.14159265 * pow(denom, 1.5)), 0.0, 1.8);
+}
+
+// 9-Tap Rotated Hardware-PCF World Shadow Map Lookup (36 effective hardware taps)
+fn sample_world_shadow(pw: vec3f, nw: vec3f, ldir: vec3f, rot_ang: f32) -> f32 {
+    let ndl = clamp(dot(nw, ldir), 0.0, 1.0);
+    let normal_off = 14.0 + (1.0 - ndl) * 18.0;
+    let p_bias = pw + nw * normal_off + ldir * 10.0;
+    let lc = u.light_vp * vec4f(p_bias, 1.0);
+    let suv = vec2f(lc.x * 0.5 + 0.5, 0.5 - lc.y * 0.5);
+    let sz = lc.z;
+
+    let edge_x = min(suv.x, 1.0 - suv.x);
+    let edge_y = min(suv.y, 1.0 - suv.y);
+    let edge_z = min(sz, 1.0 - sz);
+    let in_box = smoothstep(0.005, 0.07, min(min(edge_x, edge_y), edge_z));
+    if (in_box <= 0.001) {
+        return 1.0;
+    }
+
+    let z_ref = clamp(sz - (0.00055 + (1.0 - ndl) * 0.00065), 0.0, 1.0);
+    let t_sz = u.shadow_params.w * 2.1;
+    let ca = cos(rot_ang);
+    let sa = sin(rot_ang);
+    let rm = mat2x2f(vec2f(ca, sa), vec2f(-sa, ca));
+
+    var acc = textureSampleCompareLevel(shadow_map_tex, shadow_cmp_samp, suv, z_ref);
+    acc += textureSampleCompareLevel(shadow_map_tex, shadow_cmp_samp, suv + (rm * vec2f( 0.94,  0.22)) * t_sz, z_ref);
+    acc += textureSampleCompareLevel(shadow_map_tex, shadow_cmp_samp, suv + (rm * vec2f(-0.88,  0.40)) * t_sz, z_ref);
+    acc += textureSampleCompareLevel(shadow_map_tex, shadow_cmp_samp, suv + (rm * vec2f( 0.16, -0.95)) * t_sz, z_ref);
+    acc += textureSampleCompareLevel(shadow_map_tex, shadow_cmp_samp, suv + (rm * vec2f(-0.24,  0.90)) * t_sz, z_ref);
+    acc += textureSampleCompareLevel(shadow_map_tex, shadow_cmp_samp, suv + (rm * vec2f( 0.62, -0.68)) * t_sz, z_ref);
+    acc += textureSampleCompareLevel(shadow_map_tex, shadow_cmp_samp, suv + (rm * vec2f(-0.66, -0.58)) * t_sz, z_ref);
+    acc += textureSampleCompareLevel(shadow_map_tex, shadow_cmp_samp, suv + (rm * vec2f( 0.44,  0.52)) * t_sz, z_ref);
+    acc += textureSampleCompareLevel(shadow_map_tex, shadow_cmp_samp, suv + (rm * vec2f(-0.42,  0.14)) * t_sz, z_ref);
+
+    let vis = acc * (1.0 / 9.0);
+    return mix(1.0, vis, in_box);
+}
+
+// Fast 1-tap shadow visibility inside 3D volumetric air raymarching
+fn sample_shadow_vol(pw: vec3f) -> f32 {
+    let lc = u.light_vp * vec4f(pw, 1.0);
+    let suv = vec2f(lc.x * 0.5 + 0.5, 0.5 - lc.y * 0.5);
+    let sz = lc.z;
+    if (suv.x <= 0.01 || suv.x >= 0.99 || suv.y <= 0.01 || suv.y >= 0.99 || sz <= 0.005 || sz >= 0.995) {
+        return 1.0;
+    }
+    return textureSampleCompareLevel(shadow_map_tex, shadow_cmp_samp, suv, sz - 0.0004);
 }
 
 fn eval_sky_gradient(ray_w: vec3f, sun_dir: vec3f, sun_elev: f32, rain_f: f32, snow_f: f32) -> vec3f {
-    let day_f = smoothstep(-0.08, 0.24, sun_elev);
-    let sunset_f = smoothstep(-0.14, 0.04, sun_elev) * (1.0 - smoothstep(0.10, 0.36, sun_elev));
+    let day_f = smoothstep(-0.08, 0.22, sun_elev);
+    let golden_f = smoothstep(-0.14, 0.04, sun_elev) * (1.0 - smoothstep(0.12, 0.40, sun_elev));
+    let eve_f = smoothstep(-0.25, 0.25, -sun_dir.x);
     let night_f = 1.0 - day_f;
 
     let ry = clamp(ray_w.y, 0.0, 1.0);
-    let grad_t = pow(ry, 0.55);
+    let grad_t = pow(ry, 0.54);
 
     var zen = srgb_to_lin(u.sky_zenith.rgb);
-    var hor = mix(srgb_to_lin(u.sky_horizon.rgb), vec3f(0.46, 0.68, 0.88), 0.30);
+    var hor = mix(srgb_to_lin(u.sky_horizon.rgb), vec3f(0.46, 0.64, 0.78), 0.35);
 
-    zen = mix(zen, vec3f(0.045, 0.10, 0.26), sunset_f * 0.82);
-    hor = mix(hor, vec3f(0.86, 0.34, 0.14), sunset_f * 0.85);
-    zen = mix(zen, vec3f(0.006, 0.013, 0.036), night_f * 0.94);
-    hor = mix(hor, vec3f(0.018, 0.035, 0.075), night_f * 0.90);
-    zen = mix(zen, vec3f(0.12, 0.30, 0.62), snow_f * 0.60);
-    hor = mix(hor, vec3f(0.42, 0.58, 0.76), snow_f * 0.60);
-    zen = mix(zen, vec3f(0.08, 0.11, 0.16), rain_f * 0.82);
-    hor = mix(hor, vec3f(0.16, 0.20, 0.25), rain_f * 0.82);
+    let g_zen = mix(vec3f(0.06, 0.15, 0.34), vec3f(0.06, 0.07, 0.22), eve_f);
+    let g_hor = mix(vec3f(0.84, 0.52, 0.28), vec3f(0.86, 0.34, 0.22), eve_f);
+    zen = mix(zen, g_zen, golden_f * 0.88);
+    hor = mix(hor, g_hor, golden_f * 0.90);
+
+    zen = mix(zen, vec3f(0.005, 0.011, 0.032), night_f * 0.95);
+    hor = mix(hor, vec3f(0.018, 0.034, 0.072), night_f * 0.92);
+    zen = mix(zen, vec3f(0.11, 0.25, 0.50), snow_f * 0.55);
+    hor = mix(hor, vec3f(0.40, 0.54, 0.68), snow_f * 0.55);
+    zen = mix(zen, vec3f(0.07, 0.10, 0.14), rain_f * 0.85);
+    hor = mix(hor, vec3f(0.16, 0.20, 0.24), rain_f * 0.85);
 
     var sky_col = mix(hor, zen, grad_t);
     let sun_dot = max(dot(ray_w, sun_dir), 0.0);
-    let clear_sun = day_f * (1.0 - rain_f * 0.82) * u.sky_horizon.w;
-    let sun_tint = mix(vec3f(1.0, 0.90, 0.72), vec3f(1.0, 0.54, 0.22), sunset_f);
-    sky_col += sun_tint * (pow(sun_dot, 5.0) * 0.16 + pow(sun_dot, 32.0) * 0.32) * clear_sun;
+    let clear_sun = day_f * (1.0 - rain_f * 0.84) * u.sky_horizon.w;
+    let sun_tint = mix(vec3f(1.0, 0.92, 0.76), mix(vec3f(1.0, 0.68, 0.38), vec3f(1.0, 0.46, 0.24), eve_f), golden_f);
+    sky_col += sun_tint * (hg_phase(sun_dot, 0.66) * 0.24 + pow(sun_dot, 36.0) * 0.28) * clear_sun;
     return sky_col;
 }
 
-fn eval_sky_and_clouds(ray_w: vec3f, sun_dir: vec3f, moon_dir: vec3f, sun_elev: f32, rain_f: f32, snow_f: f32) -> vec3f {
-    let day_f = smoothstep(-0.08, 0.24, sun_elev);
-    let sunset_f = smoothstep(-0.14, 0.04, sun_elev) * (1.0 - smoothstep(0.10, 0.36, sun_elev));
+fn eval_sky_and_celestials(ray_w: vec3f, sun_dir: vec3f, moon_dir: vec3f, sun_elev: f32, rain_f: f32, snow_f: f32) -> vec3f {
+    let day_f = smoothstep(-0.08, 0.22, sun_elev);
+    let golden_f = smoothstep(-0.14, 0.04, sun_elev) * (1.0 - smoothstep(0.12, 0.40, sun_elev));
     let night_f = 1.0 - day_f;
 
     var sky_col = eval_sky_gradient(ray_w, sun_dir, sun_elev, rain_f, snow_f);
 
     let sun_dot = max(dot(ray_w, sun_dir), 0.0);
-    let clear_sun = day_f * (1.0 - rain_f * 0.85) * u.sky_horizon.w;
-    let sun_tint = mix(vec3f(1.0, 0.92, 0.74), vec3f(1.0, 0.54, 0.22), sunset_f);
+    let clear_sun = day_f * (1.0 - rain_f * 0.86) * u.sky_horizon.w;
+    let sun_tint = mix(vec3f(1.0, 0.93, 0.80), vec3f(1.0, 0.56, 0.28), golden_f);
     sky_col += sun_tint * (smoothstep(0.9985, 0.9996, sun_dot) * 2.2) * clear_sun;
 
-    // Night stars + crisp Moon disc and lunar halo
-    if (night_f > 0.15 && rain_f < 0.65) {
+    if (night_f > 0.12 && rain_f < 0.65) {
         let clear_night = night_f * (1.0 - rain_f * 0.85);
-        if (ray_w.y > 0.06) {
-            let st_cell = floor((ray_w.xz / (ray_w.y + 0.18)) * 120.0);
+        if (ray_w.y > 0.05) {
+            let st_cell = floor((ray_w.xz / (ray_w.y + 0.18)) * 124.0);
             let st_h = hash21(st_cell);
-            let twk = 0.75 + 0.25 * sin(u.cam_pos_time.w * 2.1 + st_h * 62.8);
-            sky_col += vec3f(0.74, 0.84, 1.0) * smoothstep(0.9958, 0.9997, st_h) * clear_night * twk * 0.95;
+            let twk = 0.72 + 0.28 * sin(u.cam_pos_time.w * 2.2 + st_h * 62.8);
+            sky_col += vec3f(0.76, 0.86, 1.0) * smoothstep(0.9958, 0.9997, st_h) * clear_night * twk * 0.85;
         }
         let moon_dot = max(dot(ray_w, moon_dir), 0.0);
-        let moon_halo = pow(moon_dot, 14.0) * 0.14 + pow(moon_dot, 96.0) * 0.35;
+        let moon_halo = pow(moon_dot, 14.0) * 0.15 + pow(moon_dot, 96.0) * 0.35;
         let moon_disc = smoothstep(0.9988, 0.99945, moon_dot) * 1.45;
         sky_col += vec3f(0.76, 0.86, 1.0) * (moon_halo + moon_disc) * clear_night;
     }
 
-    let cov = clamp(u.cloud_params.x + rain_f * 0.30 + snow_f * 0.12, 0.0, 0.95);
-    if (ray_w.y > 0.01 && cov > 0.02) {
-        let t_sec = u.cam_pos_time.w * u.cloud_params.w * 0.018;
-        let cld_uv = (ray_w.xz / (ray_w.y + 0.20)) * 1.05 + vec2f(t_sec, t_sec * 0.34);
-        let dens = eval_cloud_density(cld_uv, u.cloud_params.z, cov, u.cloud_params.y);
+    let cov = clamp(u.cloud_params.x, 0.0, 0.95);
+    if (ray_w.y > 0.02 && cov > 0.04) {
+        let t_sec = u.cam_pos_time.w * u.cloud_params.w * 0.016;
+        let cld_uv = (ray_w.xz / (ray_w.y + 0.22)) * 1.02 + vec2f(t_sec, t_sec * 0.32);
+        let raw_c = fbm4(cld_uv * 0.85);
+        let th = clamp(0.76 - cov * 0.50, 0.20, 0.72);
+        let dens = smoothstep(th, th + max(0.08, u.cloud_params.y * 0.28), smoothstep(0.26, 0.76, raw_c));
         if (dens > 0.002) {
-            let key_dir = select(moon_dir, sun_dir, day_f > 0.35);
-            let key_xz = key_dir.xz;
-            let key_len = max(length(key_xz), 1e-4);
-            let dens_key = eval_cloud_density(cld_uv + (key_xz / key_len) * 0.14, u.cloud_params.z * 0.75, cov, u.cloud_params.y);
-            let lit_edge = clamp((dens - dens_key) * 2.4 + 0.56, 0.0, 1.0);
-            var cld_top = mix(vec3f(1.08, 1.05, 0.98), vec3f(1.08, 0.62, 0.38), sunset_f);
-            var cld_bot = mix(vec3f(0.28, 0.39, 0.56), vec3f(0.22, 0.18, 0.32), sunset_f);
-            cld_top = mix(cld_top, vec3f(0.08, 0.12, 0.22), night_f * 0.90);
-            cld_bot = mix(cld_bot, vec3f(0.02, 0.035, 0.075), night_f * 0.92);
-            cld_top = mix(cld_top, vec3f(0.22, 0.26, 0.31), rain_f * 0.80);
-            cld_bot = mix(cld_bot, vec3f(0.08, 0.10, 0.14), rain_f * 0.84);
-            var cld_col = mix(cld_bot, cld_top, lit_edge);
-            cld_col += sun_tint * pow(sun_dot, 8.0) * (1.0 - dens * 0.50) * 0.38 * clear_sun;
-            let hor_fade = smoothstep(0.01, 0.16, ray_w.y);
-            sky_col = mix(sky_col, cld_col, clamp(dens * hor_fade * 0.92, 0.0, 0.92));
+            var cld_top = mix(vec3f(0.98, 0.96, 0.92), vec3f(1.00, 0.58, 0.42), golden_f);
+            var cld_bot = mix(vec3f(0.28, 0.38, 0.52), vec3f(0.26, 0.20, 0.34), golden_f);
+            cld_top = mix(cld_top, vec3f(0.08, 0.12, 0.22), night_f * 0.92);
+            cld_bot = mix(cld_bot, vec3f(0.02, 0.035, 0.075), night_f * 0.94);
+            cld_top = mix(cld_top, vec3f(0.20, 0.24, 0.28), rain_f * 0.80);
+            let cld_col = mix(cld_bot, cld_top, clamp(raw_c * 1.35, 0.0, 1.0));
+            sky_col = mix(sky_col, cld_col, clamp(dens * smoothstep(0.02, 0.16, ray_w.y) * 0.86, 0.0, 0.86));
         }
     }
     return sky_col;
@@ -380,19 +427,18 @@ fn eval_sky_and_clouds(ray_w: vec3f, sun_dir: vec3f, moon_dir: vec3f, sun_elev: 
 
 fn ggx_spec(n_w: vec3f, v_w: vec3f, l_w: vec3f, rough: f32) -> f32 {
     let h_raw = l_w + v_w;
-    let h_len = max(length(h_raw), 1e-5);
-    let h = h_raw / h_len;
+    let h = h_raw / max(length(h_raw), 1e-5);
     let ndh = max(dot(n_w, h), 0.0);
     let ndl = max(dot(n_w, l_w), 0.0);
     let ndv = max(dot(n_w, v_w), 0.001);
-    let a = max(rough * rough, 0.025);
+    let a = max(rough * rough, 0.03);
     let a2 = a * a;
     let denom = ndh * ndh * (a2 - 1.0) + 1.0;
     let dist_t = a2 / max(3.14159265 * denom * denom, 1e-4);
     let k = (rough + 1.0) * (rough + 1.0) * 0.125;
     let g_v = ndv / (ndv * (1.0 - k) + k);
     let g_l = ndl / (ndl * (1.0 - k) + k);
-    return clamp((dist_t * g_v * g_l) / max(4.0 * ndv * ndl + 0.05, 0.05), 0.0, 4.0) * ndl;
+    return clamp((dist_t * g_v * g_l) / max(4.0 * ndv * ndl + 0.06, 0.06), 0.0, 3.0) * ndl;
 }
 
 fn eval_underwater_caustics(pw: vec3f, t_sec: f32) -> f32 {
@@ -407,7 +453,7 @@ fn agx_default_contrast_approx(x: vec3f) -> vec3f {
     return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
 }
 
-fn apply_minimal_agx(color_in: vec3f, punch: f32, look_sat: f32) -> vec3f {
+fn apply_filmic_agx(color_in: vec3f, punch: f32, look_sat: f32) -> vec3f {
     let agx_mat = mat3x3f(
         vec3f(0.842479062253094,  0.0423282422610123, 0.0423756549057051),
         vec3f(0.0784335999999992, 0.878468636469772,  0.0784336),
@@ -444,28 +490,33 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
     let base_lin = srgb_to_lin(orig_srgb.rgb);
     let base_luma = dot(base_lin, vec3f(0.2126, 0.7152, 0.0722));
 
-    // Hoist ALL screen-space derivatives in strictly uniform control flow (Adreno 750 safe)
+    // Strictly uniform screen-space derivatives (Adreno 750 safe)
     let dpdx_p: vec3f = dpdx(p_view);
     let dpdy_p: vec3f = dpdy(p_view);
-    let dlum_dx: f32 = dpdx(base_luma);
-    let dlum_dy: f32 = dpdy(base_luma);
 
     let ray_world = normalize((u.inv_view * vec4f(reconstruct_view_ray(in.uv), 0.0)).xyz);
     let p_world = (u.inv_view * vec4f(p_view, 1.0)).xyz;
+    let cam_world = u.cam_pos_time.xyz;
     let view_dist = length(p_view);
 
     let ext_f = clamp(u.point_flags.w, 0.0, 1.0);
     let rain_f = clamp(u.ao_params.z, 0.0, 1.0);
     let snow_f = clamp(u.ao_params.w, 0.0, 1.0);
     let water_f = clamp(u.biome_params.x, 0.0, 1.0);
+
     let sun_dir_w = normalize(u.sun_dir_elev.xyz);
     let moon_raw = u.vanilla_sky_col.xyz;
     let moon_len = length(moon_raw);
     let moon_dir_w = select(normalize(vec3f(-sun_dir_w.x, max(0.30, -sun_dir_w.y), -sun_dir_w.z)), moon_raw / moon_len, moon_len > 0.1);
     let sun_elev = u.sun_dir_elev.w;
-    let day_f = smoothstep(-0.08, 0.24, sun_elev);
-    let sunset_f = smoothstep(-0.14, 0.04, sun_elev) * (1.0 - smoothstep(0.10, 0.36, sun_elev));
+    let day_f = smoothstep(-0.08, 0.22, sun_elev);
+    let golden_f = smoothstep(-0.14, 0.04, sun_elev) * (1.0 - smoothstep(0.12, 0.40, sun_elev));
+    let eve_f = smoothstep(-0.25, 0.25, -sun_dir_w.x);
     let night_f = 1.0 - day_f;
+
+    let key_dir = select(moon_dir_w, sun_dir_w, day_f > 0.25);
+    let key_vis = select(night_f * 0.78, day_f, day_f > 0.25) * (1.0 - rain_f * 0.75);
+    let has_shadow = (u.shadow_params.x > 0.5) && (ext_f > 0.05) && (water_f < 0.7);
 
     var color = base_lin;
     let ign = ign_noise(vec2f(pix));
@@ -487,160 +538,155 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
         }
         let v_dir_chk = -p_view * inverseSqrt(max(dot(p_view, p_view), 1e-6));
         if (dot(n_view, v_dir_chk) < 0.0) { n_view = -n_view; }
-
-        // Subtle micro-surface normal relief derived from luminance gradients (breaks flat cardboard look)
-        let near_w = (1.0 - smoothstep(450.0, 2200.0, view_dist)) * clamp(u.vanilla_sky_col.w, 0.0, 1.0);
-        let grad_clamp = clamp(vec2f(dlum_dx, dlum_dy), vec2f(-0.18), vec2f(0.18));
-        let t_x = dpdx_p * inverseSqrt(max(dot(dpdx_p, dpdx_p), 1e-8));
-        let t_y = dpdy_p * inverseSqrt(max(dot(dpdy_p, dpdy_p), 1e-8));
-        let micro_n = n_view - (t_x * grad_clamp.x + t_y * grad_clamp.y) * (1.35 * near_w);
-        n_view = micro_n * inverseSqrt(max(dot(micro_n, micro_n), 1e-6));
     }
     let n_world = normalize((u.inv_view * vec4f(n_view, 0.0)).xyz);
 
-    // 1. Clean Dynamic Sky Dome, Clouds, Sun & Moon (all outdoor stages)
+    // 1. Clean Dynamic Sky Dome, Sun & Moon
     if (is_sky && ray_world.y > -0.04 && ext_f > 0.01 && water_f < 0.5 && u.sky_zenith.w > 0.001) {
-        let new_sky = eval_sky_and_clouds(ray_world, sun_dir_w, moon_dir_w, sun_elev, rain_f, snow_f);
+        let new_sky = eval_sky_and_celestials(ray_world, sun_dir_w, moon_dir_w, sun_elev, rain_f, snow_f);
         let sky_blend = clamp(u.sky_zenith.w * ext_f * (1.0 - water_f), 0.0, 1.0);
         color = mix(color, new_sky, sky_blend);
     }
 
-    // 2. Geometry: Stylized PBR Material Separation, Sky IBL Bounce, Dynamic Sun/Moon Specular & Atmosphere
+    // 2. Real World-Shadow-Driven Dynamic Lighting, Bounce GI & Atmosphere
     if (!is_sky) {
         let v_dir = -p_view * inverseSqrt(max(dot(p_view, p_view), 1e-6));
         let v_world = normalize((u.inv_view * vec4f(v_dir, 0.0)).xyz);
 
-        // Optional Contact AO (off by default when VBAO is active)
-        let ao_str = u.ao_params.x;
-        if (ao_str > 0.001 && view_dist < 4200.0) {
-            let px_rad = clamp((u.ao_params.y * dims_f.y) / max(-p_view.z * 1.4, 60.0), 3.0, 20.0);
-            var occ = 0.0;
+        // Ground midtones cleanly so sky stays brighter than terrain
+        color = pow(max(color, vec3f(0.0)), vec3f(1.10));
+
+        // 2a. Real 2048x2048 World Sun/Moon Shadow Map Lookup (trees, cliffs, roofs, Link!)
+        var world_sh = 1.0;
+        if (has_shadow && key_vis > 0.02) {
+            world_sh = sample_world_shadow(p_world, n_world, key_dir, ign * 6.2831853);
+        }
+
+        // 2b. Natural 8-Tap 3D SSGI Bounce (color bounced from nearby sunlit ground/walls)
+        var gi_bounce = vec3f(0.0);
+        let gi_fade = (1.0 - smoothstep(1600.0, 4400.0, view_dist)) * (1.0 - water_f * 0.7);
+        if (gi_fade > 0.01 && u.relight_params.y > 0.01) {
+            let max_px = clamp(dims_f.y * 0.085, 24.0, 80.0);
+            var gi_acc = vec3f(0.0);
+            var gi_w = 0.001;
             let base_ang = ign * 6.2831853;
             for (var k = 0; k < 8; k = k + 1) {
                 let fk = f32(k);
                 let ang = base_ang + fk * 2.3999632;
-                let s_uv = in.uv + vec2f(cos(ang), sin(ang)) * (px_rad * sqrt((fk + 0.5) * 0.125)) * u.texel_effect.xy;
-                if (s_uv.x > 0.002 && s_uv.x < 0.998 && s_uv.y > 0.002 && s_uv.y < 0.998) {
+                let rad_px = max_px * (0.20 + 0.80 * sqrt((fk + 0.5) * 0.125));
+                let s_uv = in.uv + vec2f(cos(ang), sin(ang)) * rad_px * u.texel_effect.xy;
+                if (s_uv.x > 0.004 && s_uv.x < 0.996 && s_uv.y > 0.004 && s_uv.y < 0.996) {
                     let s_pix = clamp(vec2i(s_uv * dims_f), vec2i(0), dims_i - vec2i(1));
                     let s_d = textureLoad(scene_depth_tex, s_pix, 0).r;
                     let s_sky = select(s_d >= 0.99985, s_d <= 0.00015, rev_z);
                     if (!s_sky) {
-                        let diff = reconstruct_view_pos(s_uv, s_d) - p_view;
-                        let d2 = dot(diff, diff);
-                        let max_r = max(u.ao_params.y * 2.2, 16.0);
-                        if (d2 > 1.0 && d2 < max_r * max_r) {
+                        let s_pos = reconstruct_view_pos(s_uv, s_d);
+                        let to_s = s_pos - p_view;
+                        let d2 = dot(to_s, to_s);
+                        if (d2 > 25.0 && d2 < 320000.0) {
                             let d_len = sqrt(d2);
-                            let fall = 1.0 - (d_len / max_r);
-                            occ += clamp(dot(n_view, diff / d_len) - 0.14, 0.0, 1.0) * fall * fall;
+                            let dir_s = to_s / d_len;
+                            let hemi = clamp(dot(n_view, dir_s) + 0.12, 0.0, 1.0);
+                            let fall = (1.0 - smoothstep(60.0, 560.0, d_len)) * hemi;
+                            if (fall > 0.01) {
+                                let s_col = min(srgb_to_lin(textureSampleLevel(scene_color_tex, lin_samp, s_uv, 0.0).rgb), vec3f(0.95));
+                                let s_lum = dot(s_col, vec3f(0.2126, 0.7152, 0.0722));
+                                let emit_w = smoothstep(0.05, 0.45, s_lum);
+                                gi_acc += s_col * (fall * (0.25 + 0.75 * emit_w));
+                                gi_w += fall;
+                            }
                         }
                     }
                 }
             }
-            let ao_val = clamp((occ * 0.18) * ao_str * (1.0 - smoothstep(2400.0, 4200.0, view_dist)), 0.0, 0.34);
-            color *= (1.0 - ao_val) * mix(vec3f(1.0), vec3f(0.84, 0.91, 1.0), ao_val);
+            gi_bounce = (gi_acc / gi_w) * gi_fade;
         }
 
-        // Optional SSCS (off by default when Twilit Essentials Dynamic Shadows is active)
-        var contact_sh = 0.0;
-        let sscs_str = u.relight_params.z * ext_f * day_f * (1.0 - rain_f * 0.65) * (1.0 - water_f);
-        if (sscs_str > 0.005 && view_dist < 3500.0) {
-            let sun_dir_v = normalize(vec3f(dot(u.inv_view[0].xyz, sun_dir_w), dot(u.inv_view[1].xyz, sun_dir_w), dot(u.inv_view[2].xyz, sun_dir_w)));
-            let ndl_check = dot(n_world, sun_dir_w);
-            if (ndl_check > 0.02) {
-                let step_len = min(u.relight_params.w, view_dist * 0.35) * 0.10;
-                var hit_acc = 0.0;
-                for (var st = 1; st <= 10; st = st + 1) {
-                    let probe_v = p_view + sun_dir_v * ((f32(st) - 0.35 + ign * 0.65) * step_len);
-                    let clip = u.proj * vec4f(probe_v, 1.0);
-                    if (abs(clip.w) < 1e-5) { break; }
-                    let ndc_p = clip.xyz / clip.w;
-                    let hit_uv = vec2f(ndc_p.x * 0.5 + 0.5, 0.5 - ndc_p.y * 0.5);
-                    if (hit_uv.x < 0.01 || hit_uv.x > 0.99 || hit_uv.y < 0.01 || hit_uv.y > 0.99) { break; }
-                    let hit_d = textureLoad(scene_depth_tex, clamp(vec2i(hit_uv * dims_f), vec2i(0), dims_i - vec2i(1)), 0).r;
-                    let hit_sky = select(hit_d >= 0.99985, hit_d <= 0.00015, rev_z);
-                    if (!hit_sky) {
-                        let delta = reconstruct_view_pos(hit_uv, hit_d).z - probe_v.z;
-                        let bias = 2.2 + view_dist * 0.0025;
-                        let thick = 26.0 + view_dist * 0.018;
-                        if (delta > bias && delta < thick) {
-                            hit_acc = max(hit_acc, 1.0 - smoothstep(thick * 0.6, thick, delta));
-                        }
-                    }
-                }
-                contact_sh = hit_acc * sscs_str * smoothstep(0.02, 0.22, ndl_check) * (1.0 - smoothstep(1900.0, 3500.0, view_dist));
-            }
-        }
-
-        // Stylized PBR Material Separation + Dynamic Sun/Moon Lighting + Live Sky IBL Reflections
+        // 2c. Shadow-Gated Sun/Moon Key + Marco Bucci Cool-Skylight vs Warm-Ground Bounce + PBR Specular
         if (ext_f > 0.01 && water_f < 0.8 && (u.relight_params.x > 0.001 || u.relight_params.y > 0.001)) {
             let max_c = max(color.r, max(color.g, color.b));
             let min_c = min(color.r, min(color.g, color.b));
             let sat_c = (max_c - min_c) / max(max_c, 0.02);
 
-            // Surface masks: living foliage vs metallic/smooth accents vs matte stone/wood
-            let foliage_m = smoothstep(0.015, 0.11, color.g - max(color.r * 0.94, color.b * 1.04)) * smoothstep(0.04, 0.16, sat_c);
-            let spec_accent_m = clamp((1.0 - foliage_m) * (smoothstep(0.45, 0.12, sat_c) * smoothstep(0.12, 0.52, base_luma) + smoothstep(0.28, 0.65, color.r - color.b) * smoothstep(0.22, 0.55, color.g) * 0.65), 0.0, 1.0);
+            // Calmly tame TP's yellow straw grass into natural earthy forest/meadow olive (no green boost!)
+            let gr_ratio = color.g / max(color.r, 0.012);
+            let gb_ratio = color.g / max(color.b, 0.012);
+            let foliage_m = smoothstep(0.78, 0.96, gr_ratio) * smoothstep(1.42, 2.25, gb_ratio) * smoothstep(0.16, 0.36, sat_c);
+            let straw_m = foliage_m * smoothstep(1.18, 0.86, gr_ratio);
+            let meadow_rgb = vec3f(color.r * 0.68, color.g * 0.92, color.b * 0.84);
+            color = mix(color, meadow_rgb, straw_m * 0.68 * day_f * ext_f);
+            let base_albedo = color;
+
+            let spec_m = clamp((1.0 - foliage_m) * (smoothstep(0.38, 0.08, sat_c) * smoothstep(0.08, 0.45, base_luma)), 0.0, 1.0);
             let up_wet = smoothstep(0.35, 0.88, n_world.y) * rain_f * clamp(u.biome_params.z, 0.0, 1.0);
 
-            let key_dir = select(moon_dir_w, sun_dir_w, day_f > 0.25);
-            let key_vis = select(night_f * 0.65, day_f, day_f > 0.25) * (1.0 - rain_f * 0.68);
             let ndl = dot(n_world, key_dir);
             let ndv = max(dot(n_world, v_world), 0.001);
-            let fres = pow(clamp(1.0 - ndv, 0.0, 1.0), 4.0);
+            let fres = pow(clamp(1.0 - ndv, 0.0, 1.0), 4.2);
 
-            let key_col = mix(
-                vec3f(0.55, 0.72, 1.0),
-                mix(vec3f(1.0, 0.92, 0.78), vec3f(1.0, 0.58, 0.28), sunset_f),
-                day_f
-            );
-            let sky_sh_col = mix(
-                vec3f(0.48, 0.62, 0.88),
-                mix(vec3f(0.70, 0.84, 1.04), vec3f(0.64, 0.78, 1.04), snow_f * u.biome_params.w),
-                day_f
-            );
+            let golden_key = mix(vec3f(1.00, 0.76, 0.48), vec3f(1.00, 0.50, 0.26), eve_f);
+            let day_key = mix(vec3f(1.02, 0.95, 0.82), golden_key, golden_f);
+            let key_col = mix(vec3f(0.48, 0.68, 1.00), day_key, day_f);
 
-            // Warm directional key lift vs cool sky-bounce shadow fill
-            let sun_lit = clamp(ndl, 0.0, 1.0) * (1.0 - contact_sh) * key_vis;
-            let sh_amt = clamp(max(1.0 - smoothstep(-0.18, 0.42, ndl), contact_sh), 0.0, 1.0);
-            color *= vec3f(1.0) + key_col * (sun_lit * u.relight_params.x * 0.82 * ext_f);
-            color *= mix(vec3f(1.0), sky_sh_col * (1.0 - u.relight_params.y * 0.24), sh_amt * u.relight_params.y * ext_f);
+            let rel_x = u.relight_params.x * ext_f;
+            let rel_y = u.relight_params.y * ext_f;
+            let sh_str = clamp(u.shadow_params.y, 0.0, 1.0);
 
-            // Foliage backlit emerald-gold translucency (removes dead khaki grass look)
-            let back_sun = pow(clamp(dot(-v_world, key_dir) * 0.5 + 0.5, 0.0, 1.0), 2.5) * key_vis;
-            let foliage_glow = mix(vec3f(0.18, 0.52, 0.14), vec3f(0.65, 0.48, 0.12), sunset_f);
-            color += foliage_glow * color * (foliage_m * (0.28 * sun_lit + 0.32 * back_sun) * u.relight_params.x * ext_f);
+            // Real shadow state: ONLY unoccluded sun-facing pixels get warm sun key;
+            // tree-cast & cliff-cast shadows drop cleanly into cool sky-filled shade!
+            let dir_lit = smoothstep(0.04, 0.75, ndl) * key_vis;
+            let eff_lit = dir_lit * world_sh;
+            let cast_sh = (1.0 - world_sh) * key_vis * sh_str;
+            let form_sh = clamp(1.0 - smoothstep(-0.14, 0.46, ndl), 0.0, 1.0);
+            let total_sh = clamp(max(form_sh * 0.82, cast_sh), 0.0, 1.0);
 
-            // Physically-inspired GGX sun/moon specular + live Sky-Dome Fresnel reflection
-            let base_rough = clamp(mix(0.76, 0.28, spec_accent_m) + foliage_m * 0.18, 0.18, 0.95);
-            let eff_rough = mix(base_rough, 0.16, up_wet * 0.85);
-            let f0 = mix(vec3f(0.035), mix(vec3f(0.12), color * 0.9 + vec3f(0.15), 0.65), spec_accent_m * 0.65);
-            let spec_val = ggx_spec(n_world, v_world, key_dir, eff_rough) * key_vis * (1.0 - contact_sh);
-            let spec_scale = u.relight_params.x * ext_f * (0.55 + up_wet * 0.75);
-            color = color * (1.0 - up_wet * 0.22) + key_col * (f0 + (vec3f(1.0) - f0) * fres) * (spec_val * spec_scale);
+            // Carve true shadow contrast (sunlit pockets vs shaded forest floor/cliffs)
+            let sh_atten = mix(1.0, mix(0.42, 0.66, rain_f), total_sh * clamp(rel_y * 1.15, 0.0, 1.0));
+            color *= sh_atten;
+            color *= vec3f(1.0) + key_col * (eff_lit * rel_x * 0.68);
 
-            // Live Sky-Dome IBL reflection & subtle grazing rim separation
+            // Cool skylight from above + warm/colored SSGI bounce from surrounding sunlit ground
+            let sky_hemi = eval_sky_gradient(vec3f(n_world.x * 0.35, max(n_world.y, 0.25), n_world.z * 0.35), sun_dir_w, sun_elev, rain_f, snow_f);
+            let up_facing = smoothstep(-0.10, 0.75, n_world.y);
+            let down_facing = smoothstep(0.42, -0.55, n_world.y);
+            let sky_fill = sky_hemi * (0.20 * up_facing * total_sh * rel_y);
+            let bounce_fill = gi_bounce * ((0.18 + 0.28 * down_facing) * (0.25 + 0.75 * total_sh) * rel_y);
+            color += base_albedo * (sky_fill + bounce_fill);
+
+            // Night / Rain global atmosphere
+            color *= mix(vec3f(1.0), vec3f(0.34, 0.46, 0.74), night_f * 0.68 * ext_f);
+            color *= mix(vec3f(1.0), vec3f(0.70, 0.78, 0.86), rain_f * 0.46 * ext_f);
+
+            // Shadow-gated GGX sun/moon specular + live Sky-Dome IBL reflection
+            let base_rough = clamp(mix(0.80, 0.24, spec_m) + foliage_m * 0.16, 0.14, 0.95);
+            let eff_rough = mix(base_rough, 0.12, up_wet * 0.90);
+            let f0 = mix(vec3f(0.035), mix(vec3f(0.14), base_albedo * 0.82 + vec3f(0.14), 0.65), spec_m * 0.68);
+            let spec_val = ggx_spec(n_world, v_world, key_dir, eff_rough) * key_vis * world_sh;
+            let spec_scale = rel_x * (0.34 + up_wet * 0.90);
+            color = color * (1.0 - up_wet * 0.28) + key_col * (f0 + (vec3f(1.0) - f0) * fres) * (spec_val * spec_scale);
+
             let refl_w = reflect(-v_world, n_world);
             let ibl_sky = eval_sky_gradient(vec3f(refl_w.x, max(refl_w.y, 0.04), refl_w.z), sun_dir_w, sun_elev, rain_f, snow_f);
-            let refl_str = (fres * (0.08 + spec_accent_m * 0.22 + up_wet * 0.45) * (1.0 - foliage_m * 0.75)) * ext_f;
+            let refl_str = (fres * (0.06 + spec_m * 0.16 + up_wet * 0.46) * (1.0 - foliage_m * 0.78)) * ext_f;
             color += ibl_sky * refl_str * (0.35 + 0.65 * (1.0 - eff_rough));
-
-            color *= (1.0 - contact_sh * 0.22);
+        } else if (ext_f <= 0.01 && water_f < 0.8 && gi_fade > 0.01) {
+            color += base_lin * gi_bounce * (0.28 * u.relight_params.y);
         }
 
-        // Underwater turquoise depth absorption + animated caustics
+        // 2d. Underwater turquoise depth absorption + animated caustics
         if (water_f > 0.01) {
             let caust = eval_underwater_caustics(p_world, u.cam_pos_time.w);
-            color += vec3f(0.28, 0.78, 0.86) * (caust * clamp(n_world.y, 0.0, 1.0) * u.biome_params.y * exp(-view_dist * 0.00050) * water_f);
-            let absorb = exp(-view_dist * vec3f(0.00090, 0.00034, 0.00024));
-            color = mix(color, mix(vec3f(0.02, 0.16, 0.22), color * absorb, 0.70), water_f * clamp(1.0 - exp(-view_dist * 0.00040), 0.0, 0.85));
+            color += vec3f(0.22, 0.78, 0.88) * (caust * clamp(n_world.y, 0.0, 1.0) * u.biome_params.y * exp(-view_dist * 0.00048) * water_f);
+            let absorb = exp(-view_dist * vec3f(0.00095, 0.00032, 0.00022));
+            color = mix(color, mix(vec3f(0.015, 0.16, 0.24), color * absorb, 0.68), water_f * clamp(1.0 - exp(-view_dist * 0.00042), 0.0, 0.86));
         }
 
-        // Local Dynamic Point Lights (lanterns, torches, fires — stronger at night/interiors)
+        // 2e. Local Dynamic Point Lights (lanterns, torches, fires)
         let pl_count = min(u32(u.point_flags.z + 0.5), 16u);
         if (u.point_flags.y > 0.5 && pl_count > 0u) {
             var light_accum = vec3f(0.0);
             let base_albedo = max(color, vec3f(0.04));
-            let night_boost = 1.0 + night_f * 0.55;
+            let dark_boost = 1.0 + max(night_f, 1.0 - ext_f) * 0.95;
             for (var i = 0u; i < pl_count; i = i + 1u) {
                 let pl = u.lights[i];
                 let to_l = pl.pos_view - p_view;
@@ -650,64 +696,71 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
                 let l_dir = to_l / dist;
                 let norm_d = dist / pl.radius;
                 let win = max(1.0 - norm_d * norm_d, 0.0);
-                let atten = (win * win) / (1.0 + norm_d * norm_d * 4.0);
+                let atten = (win * win) / (1.0 + norm_d * norm_d * 3.6);
                 let ndl_p = clamp((dot(n_view, l_dir) + 0.30) / 1.30, 0.0, 1.0);
-                let spec_p = pow(max(dot(n_view, normalize(l_dir + v_dir)), 0.0), 28.0) * u.point_flags.x;
-                light_accum += pl.color * (pl.intensity * night_boost * atten) * (base_albedo * ndl_p + vec3f(spec_p));
+                let spec_p = pow(max(dot(n_view, normalize(l_dir + v_dir)), 0.0), 32.0) * u.point_flags.x;
+                light_accum += pl.color * (pl.intensity * dark_boost * atten) * (base_albedo * ndl_p + vec3f(spec_p));
             }
             color += light_accum;
         }
 
-        // Fixed Atmospheric Aerial Perspective & Valley Mist (zero white-plastic washout)
+        // 2f. Distant Aerial Perspective (smooth desaturation & blue/golden depth beyond shadow box)
         if (u.mist_params.x > 0.5 && ext_f > 0.01 && water_f < 0.6) {
-            let start_d = max(u.mist_params.z, 1500.0);
-            let range_d = max(u.mist_params.w * 0.72, 4200.0);
-            let aerial_t = clamp((1.0 - exp(-max(view_dist - start_d, 0.0) / range_d)) * max(u.mist_params.y, 0.0) * ext_f, 0.0, 0.46);
-            var haze_col = srgb_to_lin(u.aerial_color.rgb) * 0.72;
-            haze_col = mix(haze_col, vec3f(0.46, 0.25, 0.18), sunset_f * 0.65);
-            haze_col = mix(haze_col, vec3f(0.025, 0.045, 0.095), night_f * 0.88);
-            haze_col = mix(haze_col, vec3f(0.14, 0.18, 0.23), rain_f * 0.65);
-            haze_col = mix(haze_col, vec3f(0.32, 0.46, 0.62), snow_f * 0.55);
-            haze_col += mix(vec3f(0.95, 0.82, 0.60), vec3f(0.98, 0.48, 0.22), sunset_f) * pow(max(dot(ray_world, sun_dir_w), 0.0), 6.0) * 0.16 * day_f * (1.0 - rain_f);
+            let cos_sun = dot(ray_world, sun_dir_w);
+            let mie_fwd = hg_phase(cos_sun, 0.66) * day_f * (1.0 - rain_f * 0.72);
+            let sun_scatter_col = mix(vec3f(0.96, 0.86, 0.66), mix(vec3f(0.98, 0.68, 0.38), vec3f(0.96, 0.46, 0.28), eve_f), golden_f);
+
+            let start_d = clamp(u.mist_params.z * 0.65, 450.0, 1200.0);
+            let range_d = clamp(u.mist_params.w * 0.58, 2200.0, 5600.0);
+            let aerial_t = clamp((1.0 - exp(-max(view_dist - start_d, 0.0) / range_d)) * max(u.mist_params.y, 0.0) * ext_f, 0.0, 0.56);
+
+            let dist_lum = dot(color, vec3f(0.2126, 0.7152, 0.0722));
+            color = mix(color, vec3f(dist_lum), aerial_t * 0.26);
+
+            var haze_col = srgb_to_lin(u.aerial_color.rgb) * 0.45;
+            haze_col = mix(haze_col, mix(vec3f(0.42, 0.28, 0.22), vec3f(0.42, 0.22, 0.24), eve_f), golden_f * 0.76);
+            haze_col = mix(haze_col, vec3f(0.018, 0.036, 0.078), night_f * 0.90);
+            haze_col = mix(haze_col, vec3f(0.12, 0.16, 0.20), rain_f * 0.74);
+            haze_col = mix(haze_col, vec3f(0.28, 0.40, 0.54), snow_f * 0.55);
+            haze_col += sun_scatter_col * (mie_fwd * 0.24);
             color = mix(color, haze_col, aerial_t);
-
-            if (u.valley_params.x > 0.001) {
-                let h_above = max(p_world.y - (u.valley_params.w - 60.0), 0.0);
-                let h_fall = exp(-h_above / max(u.valley_params.y * 1.4, 320.0));
-                let d_ramp = smoothstep(1800.0, 10500.0, view_dist);
-                let drift = vnoise2(p_world.xz * 0.00045 + vec2f(u.cam_pos_time.w * 0.012, -u.cam_pos_time.w * 0.006));
-                let mist_a = clamp(h_fall * d_ramp * u.valley_params.x * 0.65 * (0.70 + 0.40 * drift) * ext_f, 0.0, 0.34);
-                var mist_col = mix(vec3f(0.18, 0.28, 0.42), vec3f(0.44, 0.24, 0.16), sunset_f * 0.65);
-                mist_col = mix(mist_col, vec3f(0.03, 0.055, 0.11), night_f * 0.88);
-                mist_col = mix(mist_col, vec3f(0.14, 0.18, 0.22), rain_f * 0.60);
-                color = mix(color, mist_col, mist_a);
-            }
         }
     }
 
-    // 3. Low-sun volumetric shafts (god-rays)
-    let gr_str = u.aerial_color.w * u.sun_screen.z * ext_f * day_f * (1.0 - rain_f * 0.8) * (1.0 - water_f);
-    if (gr_str > 0.005) {
-        let to_sun = u.sun_screen.xy - in.uv;
-        let sun_dist_uv = length(to_sun);
-        if (sun_dist_uv < 1.35) {
-            var ray_acc = 0.0;
-            var decay = 1.0;
-            let step_uv = to_sun * (0.68 / 8.0);
-            for (var g = 0; g < 8; g = g + 1) {
-                let g_uv = in.uv + step_uv * (f32(g) + ign);
-                if (g_uv.x >= 0.0 && g_uv.x <= 1.0 && g_uv.y >= 0.0 && g_uv.y <= 1.0) {
-                    let g_d = textureLoad(scene_depth_tex, clamp(vec2i(g_uv * dims_f), vec2i(0), dims_i - vec2i(1)), 0).r;
-                    ray_acc += select(0.0, decay, select(g_d >= 0.99985, g_d <= 0.00015, rev_z));
-                }
-                decay *= 0.84;
+    // 3. True 3D Shadow-Raymarched Volumetric Fog & Sunlight Shafts (works even when sun is off-screen!)
+    let vol_str = u.shadow_params.z * ext_f * (1.0 - water_f);
+    if (has_shadow && vol_str > 0.005 && u.mist_params.x > 0.5) {
+        let march_max = min(select(view_dist, 3400.0, is_sky), 3400.0);
+        if (march_max > 220.0) {
+            let floor_y = min(u.valley_params.w, cam_world.y - 160.0);
+            let h_scale = max(u.valley_params.y * 1.45, 420.0);
+            let step_d = (march_max - 180.0) / 12.0;
+            var lit_air = 0.0;
+            var sh_air = 0.0;
+            for (var m = 0; m < 12; m = m + 1) {
+                let d_cur = 180.0 + (f32(m) + ign) * step_d;
+                let sp = cam_world + ray_world * d_cur;
+                let h_w = exp(-max(sp.y - floor_y, 0.0) / h_scale);
+                let dens = (0.35 + 0.65 * h_w) * (step_d / 3400.0);
+                let sv = sample_shadow_vol(sp);
+                lit_air += dens * sv;
+                sh_air += dens * (1.0 - sv);
             }
-            let radial = clamp(1.0 - sun_dist_uv / 1.35, 0.0, 1.0);
-            color += mix(vec3f(1.0, 0.88, 0.65), vec3f(1.0, 0.56, 0.26), sunset_f) * (ray_acc * 0.055 * radial * radial * gr_str);
+            let cos_k = dot(ray_world, key_dir);
+            let phase = 0.35 + hg_phase(cos_k, 0.66) * 1.45;
+            let lit_col = mix(
+                vec3f(0.22, 0.34, 0.58),
+                mix(vec3f(0.92, 0.82, 0.62), mix(vec3f(0.98, 0.66, 0.36), vec3f(0.96, 0.44, 0.24), eve_f), golden_f),
+                day_f
+            );
+            let sh_col = mix(vec3f(0.02, 0.04, 0.09), vec3f(0.14, 0.22, 0.34), day_f);
+            let fog_scatter = lit_col * (lit_air * phase * key_vis * 0.44) + sh_col * (sh_air * 0.26);
+            let fog_trans = exp(-(lit_air + sh_air) * vol_str * 0.42);
+            color = color * mix(1.0, fog_trans, 0.55) + fog_scatter * vol_str;
         }
     }
 
-    // 4. Filmic Bloom + Clean Split-Tone + Minimal AgX (zero forced chalky shadow lift!)
+    // 4. Subtle Highlight-Only Bloom + Film Split-Tone + True AgX Roll-Off
     if (u.grade_params.y > 0.001) {
         color += textureSampleLevel(bloom_tex, lin_samp, in.uv, 0.0).rgb * u.grade_params.y;
     }
@@ -715,24 +768,22 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
 
     let luma_pre = dot(color, vec3f(0.2126, 0.7152, 0.0722));
     if (!is_sky) {
-        let shadow_w = clamp(1.0 - smoothstep(0.0, 0.42, luma_pre), 0.0, 1.0);
-        let highlight_w = smoothstep(0.36, 1.0, luma_pre);
-        color = max(color + u.shadow_sat.rgb * (u.grade_params.w * shadow_w * 1.4), vec3f(0.0));
-        let tint_sh = mix(vec3f(1.0), u.shadow_sat.rgb * 2.1 + vec3f(0.24), shadow_w * u.grade_params.z * 0.65);
-        let tint_hi = mix(vec3f(1.0), u.highlight_contrast.rgb * 1.06, highlight_w * u.grade_params.z * 0.60);
+        let shadow_w = clamp(1.0 - smoothstep(0.0, 0.36, luma_pre), 0.0, 1.0);
+        let highlight_w = smoothstep(0.42, 1.0, luma_pre);
+        color = max(color + u.shadow_sat.rgb * (u.grade_params.w * shadow_w), vec3f(0.0));
+        let tint_sh = mix(vec3f(1.0), u.shadow_sat.rgb * 1.95 + vec3f(0.30), shadow_w * u.grade_params.z * 0.65);
+        let tint_hi = mix(vec3f(1.0), u.highlight_contrast.rgb * 1.03, highlight_w * u.grade_params.z * 0.55);
         color *= tint_sh * tint_hi;
     }
 
     if (u.agx_flags.x > 0.5) {
-        let eff_punch = mix(1.0, u.agx_flags.y, 0.65);
-        let mapped = apply_minimal_agx(color, eff_punch, u.agx_flags.z);
-        color = mix(color / (vec3f(1.0) + color), mapped, select(0.92, 0.70, is_sky));
+        let mapped = apply_filmic_agx(color, u.agx_flags.y, u.agx_flags.z);
+        color = mix(color / (vec3f(1.0) + color), mapped, select(0.95, 0.75, is_sky));
     } else {
         color = color / (vec3f(1.0) + color * 0.5);
     }
 
-    let eff_contrast = mix(1.0, u.highlight_contrast.w, 0.65);
-    color = clamp((color - vec3f(0.5)) * eff_contrast + vec3f(0.5), vec3f(0.0), vec3f(1.0));
+    color = clamp((color - vec3f(0.5)) * u.highlight_contrast.w + vec3f(0.5), vec3f(0.0), vec3f(1.0));
     let luma_post = dot(color, vec3f(0.2126, 0.7152, 0.0722));
     color = clamp(mix(vec3f(luma_post), color, u.shadow_sat.w), vec3f(0.0), vec3f(1.0));
 
@@ -761,6 +812,9 @@ struct GpuState {
     wgpu::TextureView dummyNormalView;
     wgpu::Texture dummyBloom;
     wgpu::TextureView dummyBloomView;
+    wgpu::Sampler shadowCmpSampler;
+    wgpu::Texture dummyShadow;
+    wgpu::TextureView dummyShadowView;
 
     wgpu::BindGroupLayout bloomBgl;
     wgpu::PipelineLayout bloomPl;
@@ -1008,7 +1062,41 @@ void ensure_shared_resources(const wgpu::Device& device, const wgpu::Queue& queu
     }
 
     {
-        std::array<wgpu::BindGroupLayoutEntry, 6> entries{};
+            {
+        wgpu::SamplerDescriptor cmpDesc{};
+        cmpDesc.label = "Remaster Shadow Cmp Sampler";
+        cmpDesc.magFilter = wgpu::FilterMode::Linear;
+        cmpDesc.minFilter = wgpu::FilterMode::Linear;
+        cmpDesc.mipmapFilter = wgpu::MipmapFilterMode::Nearest;
+        cmpDesc.addressModeU = wgpu::AddressMode::ClampToEdge;
+        cmpDesc.addressModeV = wgpu::AddressMode::ClampToEdge;
+        cmpDesc.compare = wgpu::CompareFunction::LessEqual;
+        g_gpu.shadowCmpSampler = device.CreateSampler(&cmpDesc);
+
+        wgpu::TextureDescriptor dsd{};
+        dsd.label = "Remaster Dummy Shadow";
+        dsd.size = {1, 1, 1};
+        dsd.format = wgpu::TextureFormat::Depth32Float;
+        dsd.usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding;
+        g_gpu.dummyShadow = device.CreateTexture(&dsd);
+        g_gpu.dummyShadowView = g_gpu.dummyShadow.CreateView();
+
+        auto clrEnc = device.CreateCommandEncoder();
+        wgpu::RenderPassDepthStencilAttachment clrDsa{};
+        clrDsa.view = g_gpu.dummyShadowView;
+        clrDsa.depthLoadOp = wgpu::LoadOp::Clear;
+        clrDsa.depthStoreOp = wgpu::StoreOp::Store;
+        clrDsa.depthClearValue = 1.0f;
+        wgpu::RenderPassDescriptor clrRpd{};
+        clrRpd.colorAttachmentCount = 0;
+        clrRpd.depthStencilAttachment = &clrDsa;
+        auto clrPass = clrEnc.BeginRenderPass(&clrRpd);
+        clrPass.End();
+        auto clrCmd = clrEnc.Finish();
+        queue.Submit(1, &clrCmd);
+    }
+
+    std::array<wgpu::BindGroupLayoutEntry, 8> entries{};
         entries[0].binding = 0;
         entries[0].visibility = wgpu::ShaderStage::Fragment;
         entries[0].buffer.type = wgpu::BufferBindingType::Uniform;
@@ -1031,6 +1119,13 @@ void ensure_shared_resources(const wgpu::Device& device, const wgpu::Queue& queu
         entries[5].binding = 5;
         entries[5].visibility = wgpu::ShaderStage::Fragment;
         entries[5].sampler.type = wgpu::SamplerBindingType::Filtering;
+        entries[6].binding = 6;
+        entries[6].visibility = wgpu::ShaderStage::Fragment;
+        entries[6].texture.sampleType = wgpu::TextureSampleType::Depth;
+        entries[6].texture.viewDimension = wgpu::TextureViewDimension::e2D;
+        entries[7].binding = 7;
+        entries[7].visibility = wgpu::ShaderStage::Fragment;
+        entries[7].sampler.type = wgpu::SamplerBindingType::Comparison;
 
         wgpu::BindGroupLayoutDescriptor bglDesc{};
         bglDesc.entryCount = entries.size();
@@ -1241,7 +1336,9 @@ void composite_draw_callback(const aurora::gfx::DrawContext& ctx,
                                              : g_gpu.dummyNormalView;
     const wgpu::TextureView bloomView = g_gpu.bloom.viewA ? g_gpu.bloom.viewA : g_gpu.dummyBloomView;
 
-    std::array<wgpu::BindGroupEntry, 6> bge{};
+    const wgpu::TextureView liveShadow = aurora::gfx::remaster_shadow_map_view();
+    const wgpu::TextureView shadowView = liveShadow ? liveShadow : g_gpu.dummyShadowView;
+    std::array<wgpu::BindGroupEntry, 8> bge{};
     bge[0].binding = 0;
     bge[0].buffer = ctx.uniformBuffer;
     bge[0].offset = payload.uniformOffset;
@@ -1256,6 +1353,10 @@ void composite_draw_callback(const aurora::gfx::DrawContext& ctx,
     bge[4].textureView = bloomView;
     bge[5].binding = 5;
     bge[5].sampler = g_gpu.linearSampler;
+    bge[6].binding = 6;
+    bge[6].textureView = shadowView;
+    bge[7].binding = 7;
+    bge[7].sampler = g_gpu.shadowCmpSampler;
 
     wgpu::BindGroupDescriptor bgDesc{};
     bgDesc.layout = g_gpu.compositeBgl;
@@ -1437,8 +1538,8 @@ void begin_scene(const view_class* gameView, const view_port_class*) {
     const bool isMono = (bloom != nullptr && bloom->getMonoColor() != nullptr &&
                          bloom->getMonoColor()->a != 0);
     const bool isUnderwater = (dKy_camera_water_in_status_check() != 0);
-    const float targetRain = s.autoBiomesEnabled ? std::clamp(static_cast<float>(g_env_light.raincnt) / 160.0f, 0.0f, 1.0f) : 0.0f;
-    const float targetSnow = s.autoBiomesEnabled ? std::clamp(static_cast<float>(g_env_light.mSnowCount) / 140.0f, 0.0f, 1.0f) : 0.0f;
+    const float targetRain = s.previewOverrideEnabled ? std::clamp(s.previewRain, 0.0f, 1.0f) : (s.autoBiomesEnabled ? std::clamp(static_cast<float>(g_env_light.raincnt) / 160.0f, 0.0f, 1.0f) : 0.0f);
+    const float targetSnow = s.previewOverrideEnabled ? std::clamp(s.previewSnow, 0.0f, 1.0f) : (s.autoBiomesEnabled ? std::clamp(static_cast<float>(g_env_light.mSnowCount) / 140.0f, 0.0f, 1.0f) : 0.0f);
     const float targetWater = (s.autoBiomesEnabled && isUnderwater) ? 1.0f : 0.0f;
     const float targetExt = isExterior ? 1.0f : 0.0f;
 
@@ -1645,12 +1746,14 @@ void run_pre_hud_pass() {
         std::chrono::steady_clock::now() - g_cache.startTime).count();
 
     // Compute normalized world-space sun direction from d_kankyo sun_pos (with daytime arc fallback)
-    const float hour = std::fmod(std::max(0.0f, g_env_light.daytime / 15.0f), 24.0f);
+    const float hour = s.previewOverrideEnabled
+        ? std::fmod(std::max(0.0f, s.previewHour), 24.0f)
+        : std::fmod(std::max(0.0f, g_env_light.daytime / 15.0f), 24.0f);
     float sdx = g_env_light.sun_pos.x - camPosW[0];
     float sdy = g_env_light.sun_pos.y - camPosW[1];
     float sdz = g_env_light.sun_pos.z - camPosW[2];
     float slen = std::sqrt(sdx * sdx + sdy * sdy + sdz * sdz);
-    if (!std::isfinite(slen) || slen < 10.0f) {
+    if (s.previewOverrideEnabled || !std::isfinite(slen) || slen < 10.0f) {
         const float ang = (hour - 6.0f) * (3.14159265f / 12.0f);
         sdx = std::cos(ang) * 0.85f;
         sdy = std::sin(ang) * 0.72f;
@@ -1814,6 +1917,82 @@ void run_pre_hud_pass() {
         cu.vanillaSkyCol[3] = s.sunRelightEnabled ? 1.0f : 0.0f;
     }
 
+    // Build texel-snapped 2048x2048 world Sun/Moon orthographic shadow projection & trigger shadow pass
+    bool shadowActive = false;
+    if (s.worldShadowsEnabled && g_cache.exteriorFactor > 0.05f && g_cache.underwaterFactor < 0.7f) {
+        const bool useSun = (sunDirW[1] > -0.02f);
+        float lx = useSun ? sunDirW[0] : cu.vanillaSkyCol[0];
+        float ly = useSun ? sunDirW[1] : cu.vanillaSkyCol[1];
+        float lz = useSun ? sunDirW[2] : cu.vanillaSkyCol[2];
+        // Clamp minimum elevation to ~14 deg so very low horizon rays don't stretch ortho depth infinitely
+        if (ly < 0.24f) {
+            ly = 0.24f;
+        }
+        const float ll = std::sqrt(lx * lx + ly * ly + lz * lz);
+        if (ll > 1e-4f) {
+            lx /= ll; ly /= ll; lz /= ll;
+            const float upRef[3] = {0.0f, (std::fabs(ly) > 0.96f) ? 0.0f : 1.0f, (std::fabs(ly) > 0.96f) ? 1.0f : 0.0f};
+            // xAxis = normalize(cross(upRef, zAxis))
+            float xx = upRef[1] * lz - upRef[2] * ly;
+            float xy = upRef[2] * lx - upRef[0] * lz;
+            float xz = upRef[0] * ly - upRef[1] * lx;
+            const float xl = std::sqrt(xx * xx + xy * xy + xz * xz);
+            if (xl > 1e-4f) {
+                xx /= xl; xy /= xl; xz /= xl;
+                // yAxis = cross(zAxis, xAxis)
+                const float yx = ly * xz - lz * xy;
+                const float yy = lz * xx - lx * xz;
+                const float yz = lx * xy - ly * xx;
+
+                // Focus 12m ahead of camera along camera forward (-invView col 2)
+                const float fx = camPosW[0] - cu.invView[8] * 1200.0f;
+                const float fy = camPosW[1] - cu.invView[9] * 1200.0f;
+                const float fz = camPosW[2] - cu.invView[10] * 1200.0f;
+
+                const float R = 3200.0f;
+                const float D = 5500.0f;
+                const float texelStep = (2.0f * R) / 2048.0f;
+                const float cx = std::floor((fx * xx + fy * xy + fz * xz) / texelStep) * texelStep;
+                const float cy = std::floor((fx * yx + fy * yy + fz * yz) / texelStep) * texelStep;
+                const float cz = fx * lx + fy * ly + fz * lz;
+
+                const float invR = 1.0f / R;
+                const float inv2D = 1.0f / (2.0f * D);
+
+                // Column-major lightVP_world:
+                // x_ndc = (dot(P, xAxis) - cx) / R
+                // y_ndc = (dot(P, yAxis) - cy) / R
+                // z_ndc = -(dot(P, zAxis) - cz) / (2*D) + 0.5  (0 = closest to sun, 1 = furthest)
+                float lightVP[16] = {
+                    xx * invR,  yx * invR,  -lx * inv2D, 0.0f,
+                    xy * invR,  yy * invR,  -ly * inv2D, 0.0f,
+                    xz * invR,  yz * invR,  -lz * inv2D, 0.0f,
+                    -cx * invR, -cy * invR,  cz * inv2D + 0.5f, 1.0f,
+                };
+
+                // Column-major viewToLightClip = lightVP * invView
+                float viewToLight[16] = {};
+                for (int c = 0; c < 4; ++c) {
+                    for (int r = 0; r < 4; ++r) {
+                        float sum = 0.0f;
+                        for (int k = 0; k < 4; ++k) {
+                            sum += lightVP[k * 4 + r] * cu.invView[c * 4 + k];
+                        }
+                        viewToLight[c * 4 + r] = sum;
+                    }
+                }
+                if (aurora::gfx::push_remaster_shadow_pass(viewToLight)) {
+                    std::memcpy(cu.lightVP, lightVP, sizeof(lightVP));
+                    shadowActive = true;
+                }
+            }
+        }
+    }
+    cu.shadowParams[0] = shadowActive ? 1.0f : 0.0f;
+    cu.shadowParams[1] = std::clamp(s.worldShadowStrength, 0.0f, 1.0f);
+    cu.shadowParams[2] = std::clamp(s.volumetricFogStrength, 0.0f, 1.5f);
+    cu.shadowParams[3] = 1.0f / 2048.0f;
+
     const auto cuRange = aurora::gfx::push_uniform(
         reinterpret_cast<const uint8_t*>(&cu), sizeof(cu));
     if (cuRange.size == 0) {
@@ -1845,6 +2024,32 @@ bool should_suppress_vanilla_sky() {
     }
     const auto& diag = diagnostics();
     return diag.isExterior && diag.biomeId != 5 && diag.biomeId != 6;
+}
+
+void rebalance_kankyo_ambient(void* actorAmbS10, void* bgAmbS10Array4) {
+    const auto& s = settings();
+    if (!s.enabled || !s.worldShadowsEnabled || (s.respectDarkWorld && dKy_darkworld_check())) {
+        return;
+    }
+    const auto& diag = diagnostics();
+    if (!diag.isExterior || diag.biomeId == 5 || diag.biomeId == 6) {
+        return;
+    }
+    // Gently pull down TP's overly flat midday ambient wash so real 2048px shadows & sun contrast breathe
+    auto sculpt = [](GXColorS10& c, float scaleR, float scaleG, float scaleB) {
+        c.r = static_cast<s16>(std::clamp(static_cast<int>(c.r * scaleR), 0, 255));
+        c.g = static_cast<s16>(std::clamp(static_cast<int>(c.g * scaleG), 0, 255));
+        c.b = static_cast<s16>(std::clamp(static_cast<int>(c.b * scaleB), 0, 255));
+    };
+    if (actorAmbS10 != nullptr) {
+        sculpt(*static_cast<GXColorS10*>(actorAmbS10), 0.86f, 0.88f, 0.94f);
+    }
+    if (bgAmbS10Array4 != nullptr) {
+        auto* bg = static_cast<GXColorS10*>(bgAmbS10Array4);
+        for (int i = 0; i < 4; ++i) {
+            sculpt(bg[i], 0.84f, 0.86f, 0.94f);
+        }
+    }
 }
 
 void request_shader_reload() {

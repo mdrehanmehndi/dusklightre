@@ -73,7 +73,7 @@ void DrawRemasterTuningWindow() {
     ImGui::SetNextWindowSize(ImVec2(targetW, vp.y * 0.84f), s.compactUi ? ImGuiCond_Always : ImGuiCond_Appearing);
     ImGui::SetNextWindowSizeConstraints(ImVec2(vp.x * 0.32f, vp.y * 0.45f), ImVec2(vp.x * 0.96f, vp.y * 0.94f));
     ImGui::SetNextWindowBgAlpha(s.compactUi ? 0.78f : 0.88f);
-    if (!ImGui::Begin("Remaster Tuning (M3 Flora)", &open)) {
+    if (!ImGui::Begin("Remaster Tuning (M4 Shadows + Flora)", &open)) {
         ImGui::End();
         return;
     }
@@ -196,7 +196,17 @@ void DrawRemasterTuningWindow() {
             ImGui::SliderFloat("Valley Mist Start Dist", &s.valleyMistStart, 100.0f, 4000.0f, "%.0f");
             ImGui::SliderFloat("Valley Floor Offset Y", &s.valleyMistBaseOffset, -800.0f, 400.0f, "%.0f");
             ImGui::Separator();
-            ImGui::Checkbox("Directional Sun/Shadow Sculpting", &s.sunRelightEnabled);
+                            ImGui::Checkbox("World 2048px Sun/Moon Shadow Map", &s.worldShadowsEnabled);
+                ImGui::SliderFloat("World Shadow Depth", &s.worldShadowStrength, 0.0f, 1.0f, "%.2f");
+                ImGui::SliderFloat("3D Volumetric Shafts", &s.volumetricFogStrength, 0.0f, 1.2f, "%.2f");
+                ImGui::Checkbox("Live Time/Weather Preview Override", &s.previewOverrideEnabled);
+                if (s.previewOverrideEnabled) {
+                    ImGui::SliderFloat("Preview Hour", &s.previewHour, 0.0f, 24.0f, "%.2f h");
+                    ImGui::SliderFloat("Preview Rain", &s.previewRain, 0.0f, 1.0f, "%.2f");
+                    ImGui::SliderFloat("Preview Snow", &s.previewSnow, 0.0f, 1.0f, "%.2f");
+                }
+                ImGui::Separator();
+ImGui::Checkbox("Directional Sun/Shadow Sculpting", &s.sunRelightEnabled);
             ImGui::SliderFloat("Warm Sun Boost", &s.sunDirectBoost, 0.0f, 0.8f, "%.2f");
             ImGui::SliderFloat("Cool Shadow Fill", &s.sunShadowCoolness, 0.0f, 0.8f, "%.2f");
             ImGui::Checkbox("Screen-Space Contact Shadows (SSCS)", &s.contactShadowEnabled);
