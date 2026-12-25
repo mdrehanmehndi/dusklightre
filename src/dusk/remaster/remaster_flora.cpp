@@ -96,7 +96,7 @@ struct FloraUniforms {
 struct VsIn {
     @location(0) pos: vec3f,
     @location(1) nrm: vec3f,
-    @location(2) meta: vec2f,
+    @location(2) blade_info: vec2f,
     @location(3) pos_scale: vec4f,
     @location(4) rot_tint: vec4f,
 };
@@ -105,7 +105,7 @@ struct VsOut {
     @builtin(position) clip_pos: vec4f,
     @location(0) world_nrm: vec3f,
     @location(1) world_pos: vec3f,
-    @location(2) meta: vec2f,
+    @location(2) blade_info: vec2f,
     @location(3) tint_data: vec4f,
 };
 
@@ -144,7 +144,7 @@ fn vs_main(inp: VsIn) -> VsOut {
     let rnx = inp.nrm.x * cy - inp.nrm.z * sy;
     let rnz = inp.nrm.x * sy + inp.nrm.z * cy;
 
-    let h_frac = clamp(inp.meta.x, 0.0, 1.0);
+    let h_frac = clamp(inp.blade_info.x, 0.0, 1.0);
     let bend_w = h_frac * h_frac;
 
     // Coherent wind gust waves
@@ -184,15 +184,15 @@ fn vs_main(inp: VsIn) -> VsOut {
     out.clip_pos = u.view_proj * vec4f(w_pos, 1.0);
     out.world_nrm = normalize(vec3f(rnx, max(inp.nrm.y, 0.15), rnz));
     out.world_pos = w_pos;
-    out.meta = inp.meta;
+    out.blade_info = inp.blade_info;
     out.tint_data = vec4f(hue_j, zone_sh, u.flora_params.z, dist_fade);
     return out;
 }
 
 @fragment
 fn fs_main(inp: VsOut) -> @location(0) vec4f {
-    let h_frac = clamp(inp.meta.x, 0.0, 1.0);
-    let part_id = inp.meta.y;
+    let h_frac = clamp(inp.blade_info.x, 0.0, 1.0);
+    let part_id = inp.blade_info.y;
     let hue_j = inp.tint_data.x;
     let zone_sh = inp.tint_data.y;
     let species_id = inp.tint_data.z;
